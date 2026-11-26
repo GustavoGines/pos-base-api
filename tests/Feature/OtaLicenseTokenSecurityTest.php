@@ -47,16 +47,16 @@ class OtaLicenseTokenSecurityTest extends TestCase
 
         $unlockedUntil = now()->addHours(48)->toIso8601String();
         $this->fakeSignedLicenseServer([
-            'status'               => 'active',
-            'plan'                 => 'basic',
-            'plan_type'            => 'lifetime',
-            'business_type'        => 'retail',
-            'server_time'          => now()->toIso8601String(),
-            'expires_at'           => null,
-            'allow_ota_updates'    => false,
-            'ota_unlocked_until'   => $unlockedUntil,
+            'status' => 'active',
+            'plan' => 'basic',
+            'plan_type' => 'lifetime',
+            'business_type' => 'retail',
+            'server_time' => now()->toIso8601String(),
+            'expires_at' => null,
+            'allow_ota_updates' => false,
+            'ota_unlocked_until' => $unlockedUntil,
             'max_unlocked_version' => '2.2.0',
-            'features'             => ['fast_pos' => true],
+            'features' => ['fast_pos' => true],
         ]);
 
         $service->activateManual('pos_lifetime_key_1234567890abcdef');

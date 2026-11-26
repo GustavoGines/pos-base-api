@@ -2,6 +2,15 @@
 Todos los cambios notables del servidor base están documentados aquí.
 
 
+## [2.2.1] - 2026-11-26
+### Salto Integral a Caja4U v2.2.1 (Facturación ARCA, Finanzas, Lotes y Omnicanalidad)
+- **Facturación Electrónica ARCA / AFIP y Gestión Impositiva:** Emisión directa de Facturas y Notas de Crédito A, B y C con código QR oficial, generador guiado de CSR, Libro IVA Ventas y Compras, Posición Mensual de IVA, percepciones IIBB y alta ágil de clientes Consumidor Final sin DNI obligatorio (`DocTipo 99` automático bajo tope).
+- **Finanzas, Proveedores y Balance Mensual Exacto:** Módulo completo de Proveedores (facturas/remitos de compra y cuentas por pagar), Gastos Operativos y Movimientos de Caja, Cartera de Cheques de Terceros y Balance Mensual con desglose exacto de Costo de Mercadería, Gastos Operativos y Resultado Neto según plan activo (con caché segmentada y exportaciones Excel/PDF alineadas).
+- **Inventario Avanzado, Producción y Polirrubros:** Control de lotes y vencimientos con despacho FEFO/FIFO, alertas predictivas de stock/mermas, órdenes de Producción Propia con recetas de insumos y soporte Polirrubro Mixto con aislamiento estricto de perfiles operativos contratados.
+- **Mercado Pago QR / Point y E-Commerce:** Integración nativa en vivo por WebSockets locales (Reverb) para cobros con QR dinámico y Posnet Point, más sincronización omnicanal con Mercado Libre, Tiendanube, WooCommerce y tienda propia.
+- **Licenciamiento Ed25519, Modo Prueba y Actualizaciones OTA Diferenciales:** Verificación criptográfica Ed25519, sello de integridad local retrocompatible desde `v1.8.5`, Modo Exploración con datos de ejemplo dinámicos por rubro (con detección limpia de papelera y reinicio seguro de bases de prueba sin comprobantes ARCA) y migración idempotente de datos base durante actualizaciones OTA.
+- **Papelera de Reciclaje Empresarial con Guardia Contable:** Cobertura unificada de `SoftDeletes` en 14 módulos operativos (sumando Categorías, Marcas, Rubros, Ofertas, Presupuestos, Empleados y Métodos de Pago), restauración individual, por selección múltiple y total en orden topológico Padre → Hijo, validación de colisiones activas (`EAN`, `PLU`, `DNI`, `CUIT`, `email` y `PIN`), Guardia Contable `canForceDelete` que impide destruir registros con Kardex, ventas, facturas o auditorías históricas, y purga automática desactivada por defecto.
+
 ## [2.2.0] - 2026-11-25
 ### Control Comercial OTA v2, Pruebas Gratuitas y Blindaje Anti-Rollback
 - Exposición de token OTA irreversible (`license_ota_token` SHA-256), enmascaramiento estricto de `license_key` en endpoints públicos y preservación integral de metadatos de licencia y estado demo al restaurar copias de seguridad.

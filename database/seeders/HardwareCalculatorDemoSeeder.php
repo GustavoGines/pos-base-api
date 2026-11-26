@@ -174,7 +174,7 @@ class HardwareCalculatorDemoSeeder extends Seeder
                 'name' => 'Chapa Trapezoidal C25 Prepintada Negra 1.10 x 6.00m',
                 'category_id' => $catChapas->id,
                 'brand_id' => $brandTernium->id,
-                    'cost_price' => 46000.00,
+                'cost_price' => 46000.00,
                 'selling_price' => 68500.00,
                 'stock' => 40.000,
                 'min_stock' => 6,

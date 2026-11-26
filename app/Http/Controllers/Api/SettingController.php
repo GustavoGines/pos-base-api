@@ -9,10 +9,10 @@ use App\Http\Requests\Settings\UploadAfipCertificatesRequest;
 use App\Http\Requests\Settings\UploadLogoRequest;
 use App\Models\BusinessSetting;
 use App\Services\Afip\AfipCertificateService;
+use App\Services\Demo\DemoEnvironmentService;
 use App\Services\LicenseSyncService;
 use DomainException;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Throwable;
@@ -584,9 +584,25 @@ class SettingController extends Controller
         try {
             $plan = $licenseService->activateManual($request->license_key);
 
+            $settings = BusinessSetting::whereIn('key', BusinessSetting::PUBLIC_KEYS)
+                ->pluck('value', 'key')
+                ->toArray();
+
+            foreach (BusinessSetting::SENSITIVE_KEYS as $sensitiveKey) {
+                unset($settings[$sensitiveKey]);
+            }
+
+            if (! empty($settings['logo_path'])) {
+                $settings['logo_url'] = asset('storage/'.$settings['logo_path']);
+            }
+
+            $settings = $this->appendDemoRuntimeFlags($settings);
+            $settings = $this->sanitizeLicenseExposure($settings);
+
             return response()->json([
                 'message' => 'Licencia validada correctamente. Plan activado: '.strtoupper($plan),
                 'plan' => $plan,
+                'settings' => $settings,
             ]);
         } catch (\Exception $e) {
             return response()->json([
@@ -642,11 +658,7 @@ class SettingController extends Controller
         $isTrialActive = ($settings['license_is_trial'] ?? '0') === '1';
         $isFreshEmpty = false;
         if ($isTrialActive && ! $isDemoActive) {
-            $isFreshEmpty = ! DB::table('products')->exists()
-                && ! DB::table('sales')->exists()
-                && ! DB::table('customers')->exists()
-                && ! DB::table('suppliers')->exists()
-                && ! DB::table('electronic_invoices')->exists();
+            $isFreshEmpty = ! app(DemoEnvironmentService::class)->storeHasOperationalData();
         }
         $settings['is_fresh_empty_store'] = $isFreshEmpty ? '1' : '0';
 

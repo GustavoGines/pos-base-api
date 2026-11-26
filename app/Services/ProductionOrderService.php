@@ -4,12 +4,13 @@ namespace App\Services;
 
 use App\Models\Product;
 use App\Models\ProductBatch;
-use App\Models\ProductRecipeItem;
 use App\Models\ProductionOrder;
 use App\Models\ProductionOrderConsumption;
+use App\Models\ProductRecipeItem;
 use App\Models\SaleItemBatchAllocation;
 use App\Models\StockMovement;
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -420,7 +421,7 @@ class ProductionOrderService
      * por otros ítems de la misma planilla matutina.
      *
      * @param  array<int, array<string, mixed>>  $items
-     * @param  \Illuminate\Support\Collection<int, ProductRecipeItem>  $recipeRows
+     * @param  Collection<int, ProductRecipeItem>  $recipeRows
      * @return array<int, array<string, mixed>>
      */
     protected function sortBatchItemsTopologically(array $items, $recipeRows): array

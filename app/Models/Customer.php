@@ -2,14 +2,15 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Customer extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, SchemaSafeSoftDeletes;
 
     protected $fillable = [
         'name',
@@ -26,6 +27,7 @@ class Customer extends Model
         'is_internal_account',
         'applies_iibb_perception',
         'iibb_perception_rate',
+        'deleted_by_id',
     ];
 
     protected $casts = [
@@ -81,5 +83,10 @@ class Customer extends Model
     public function checks(): HasMany
     {
         return $this->hasMany(ThirdPartyCheck::class);
+    }
+
+    public function deletedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'deleted_by_id')->withoutGlobalScope('visible')->withTrashed();
     }
 }

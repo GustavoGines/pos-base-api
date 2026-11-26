@@ -147,7 +147,7 @@ class MultiCajaAuditRegressionTest extends TestCase
             ->assertJsonPath('data.0.cash_shift.cash_register.name', 'Caja Secundaria');
 
         // 3. Filtro inteligente por categoría "Retiro de Caja" debe coincidir con category="Retiro" / type="withdrawal"
-        $respCat = $this->getJson('/api/cash-movements?all=1&category=' . urlencode('Retiro de Caja'));
+        $respCat = $this->getJson('/api/cash-movements?all=1&category='.urlencode('Retiro de Caja'));
         $respCat->assertStatus(200)
             ->assertJsonPath('total', 1);
     }

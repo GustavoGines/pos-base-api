@@ -205,6 +205,15 @@
     </div>
 </div>
 
+@php
+    $expensesIncluded = (bool) ($data['totals']['expenses_included'] ?? true);
+    $totalGrossProfit = (float) ($data['totals']['gross_profit'] ?? $data['totals']['total_profit'] ?? 0);
+    $totalExpenses = (float) ($data['totals']['total_expenses'] ?? 0);
+    $avgDisplayMargin = $expensesIncluded
+        ? (float) ($data['totals']['avg_margin_pct'] ?? 0)
+        : (float) ($data['totals']['avg_gross_margin_pct'] ?? $data['totals']['avg_margin_pct'] ?? 0);
+@endphp
+
 <div class="kpi-section">
     <div class="kpi-title">Resumen del Período</div>
     <div class="kpi-grid">
@@ -213,16 +222,27 @@
             <div class="kpi-value">${{ number_format($data['totals']['total_revenue'], 2, ',', '.') }}</div>
         </div>
         <div class="kpi-card">
-            <div class="kpi-label">Costo de Ventas</div>
+            <div class="kpi-label">Costo de Mercadería</div>
             <div class="kpi-value cost">${{ number_format($data['totals']['total_cost'], 2, ',', '.') }}</div>
         </div>
+        @if($expensesIncluded)
         <div class="kpi-card">
-            <div class="kpi-label">Ganancia Neta</div>
-            <div class="kpi-value profit">${{ number_format($data['totals']['total_profit'], 2, ',', '.') }}</div>
+            <div class="kpi-label">Gastos Operativos</div>
+            <div class="kpi-value cost">${{ number_format($totalExpenses, 2, ',', '.') }}</div>
         </div>
         <div class="kpi-card">
-            <div class="kpi-label">Margen Promedio</div>
-            <div class="kpi-value margin">{{ number_format($data['totals']['avg_margin_pct'], 1, ',', '.') }}%</div>
+            <div class="kpi-label">Resultado Neto</div>
+            <div class="kpi-value profit">${{ number_format($data['totals']['total_profit'], 2, ',', '.') }}</div>
+        </div>
+        @else
+        <div class="kpi-card">
+            <div class="kpi-label">Ganancia Bruta</div>
+            <div class="kpi-value profit">${{ number_format($totalGrossProfit, 2, ',', '.') }}</div>
+        </div>
+        @endif
+        <div class="kpi-card">
+            <div class="kpi-label">{{ $expensesIncluded ? 'Margen Neto' : 'Margen Bruto' }}</div>
+            <div class="kpi-value margin">{{ number_format($avgDisplayMargin, 1, ',', '.') }}%</div>
         </div>
     </div>
 </div>
@@ -233,25 +253,35 @@
     <table>
         <thead>
             <tr>
-                <th style="width:20%">Mes / Período</th>
-                <th class="num" style="width:15%">Tickets</th>
-                <th class="num" style="width:20%">Facturación</th>
-                <th class="num" style="width:15%">Costo</th>
-                <th class="num" style="width:15%">Ganancia</th>
-                <th class="num" style="width:15%">Margen %</th>
+                <th style="width:{{ $expensesIncluded ? '18%' : '20%' }}">Mes / Período</th>
+                <th class="num" style="width:{{ $expensesIncluded ? '10%' : '15%' }}">Tickets</th>
+                <th class="num" style="width:{{ $expensesIncluded ? '18%' : '20%' }}">Facturación</th>
+                <th class="num" style="width:{{ $expensesIncluded ? '16%' : '15%' }}">Costo Merc.</th>
+                @if($expensesIncluded)
+                <th class="num" style="width:14%">Gastos Op.</th>
+                @endif
+                <th class="num" style="width:{{ $expensesIncluded ? '14%' : '15%' }}">{{ $expensesIncluded ? 'Resultado Neto' : 'Ganancia Bruta' }}</th>
+                <th class="num" style="width:{{ $expensesIncluded ? '10%' : '15%' }}">Margen %</th>
             </tr>
         </thead>
         <tbody>
             @foreach($data['months'] as $month)
+                @php
+                    $rowProfit = $expensesIncluded ? ($month['total_profit'] ?? 0) : ($month['gross_profit'] ?? $month['total_profit'] ?? 0);
+                    $rowMargin = $expensesIncluded ? ($month['margin_pct'] ?? 0) : ($month['gross_margin_pct'] ?? $month['margin_pct'] ?? 0);
+                @endphp
                 <tr class="row-product">
                     <td style="font-weight: 600; text-transform: capitalize;">{{ $month['label'] }}</td>
                     <td class="num">{{ number_format($month['transactions'], 0, ',', '.') }}</td>
                     <td class="num">${{ number_format($month['total_revenue'], 2, ',', '.') }}</td>
                     <td class="num">${{ number_format($month['total_cost'], 2, ',', '.') }}</td>
-                    <td class="num {{ $month['total_profit'] >= 0 ? 'profit-pos' : 'profit-neg' }}">
-                        ${{ number_format($month['total_profit'], 2, ',', '.') }}
+                    @if($expensesIncluded)
+                    <td class="num">${{ number_format($month['total_expenses'] ?? 0, 2, ',', '.') }}</td>
+                    @endif
+                    <td class="num {{ $rowProfit >= 0 ? 'profit-pos' : 'profit-neg' }}">
+                        ${{ number_format($rowProfit, 2, ',', '.') }}
                     </td>
-                    <td class="num">{{ number_format($month['margin_pct'], 1, ',', '.') }}%</td>
+                    <td class="num">{{ number_format($rowMargin, 1, ',', '.') }}%</td>
                 </tr>
             @endforeach
 
@@ -260,8 +290,11 @@
                 <td class="num">{{ number_format($data['months']->sum('transactions'), 0, ',', '.') }}</td>
                 <td class="num">${{ number_format($data['totals']['total_revenue'], 2, ',', '.') }}</td>
                 <td class="num">${{ number_format($data['totals']['total_cost'], 2, ',', '.') }}</td>
-                <td class="num">${{ number_format($data['totals']['total_profit'], 2, ',', '.') }}</td>
-                <td class="num">{{ number_format($data['totals']['avg_margin_pct'], 1, ',', '.') }}%</td>
+                @if($expensesIncluded)
+                <td class="num">${{ number_format($totalExpenses, 2, ',', '.') }}</td>
+                @endif
+                <td class="num">${{ number_format($expensesIncluded ? $data['totals']['total_profit'] : $totalGrossProfit, 2, ',', '.') }}</td>
+                <td class="num">{{ number_format($avgDisplayMargin, 1, ',', '.') }}%</td>
             </tr>
         </tbody>
     </table>

@@ -2,10 +2,11 @@
 
 namespace App\Console\Commands;
 
-use App\Models\Customer;
-use App\Models\Product;
+use App\Models\BusinessSetting;
+use App\Services\TrashService;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Schema;
 
 class PruneTrashCommand extends Command
 {
@@ -14,39 +15,62 @@ class PruneTrashCommand extends Command
      *
      * @var string
      */
-    protected $signature = 'trash:prune {--days=30 : The number of days to keep items in the trash}';
+    protected $signature = 'trash:prune {--days= : Cantidad de días de retención en papelera (si se omite usa configuración del sistema; por defecto desactivado)}';
 
     /**
      * The console command description.
      *
      * @var string
      */
-    protected $description = 'Permanently delete items that have been in the trash for longer than the specified number of days.';
+    protected $description = 'Purga de forma segura elementos antiguos de la papelera respetando estrictamente el Guardia Contable (canForceDelete).';
 
     /**
      * Execute the console command.
      */
-    public function handle()
+    public function handle(TrashService $trashService): int
     {
-        $days = (int) $this->option('days');
-        $date = Carbon::now()->subDays($days);
+        $rawOption = $this->option('days');
 
-        $this->info("Pruning trashed items older than {$days} days ({$date->toDateTimeString()})...");
+        if ($rawOption === null || trim((string) $rawOption) === '') {
+            $configuredDays = 0;
+            if (Schema::hasTable('business_settings')) {
+                $configuredDays = (int) (BusinessSetting::where('key', 'trash_auto_prune_days')->value('value') ?? 0);
+            }
 
-        // Prune Customers
-        $customersDeleted = Customer::onlyTrashed()
-            ->where('deleted_at', '<', $date)
-            ->forceDelete();
+            if ($configuredDays <= 0) {
+                $this->info('Purga automática de papelera desactivada (Nunca purgar automáticamente).');
 
-        $this->info("Deleted {$customersDeleted} customers.");
+                return self::SUCCESS;
+            }
 
-        // Prune Products
-        $productsDeleted = Product::onlyTrashed()
-            ->where('deleted_at', '<', $date)
-            ->forceDelete();
+            $days = $configuredDays;
+        } else {
+            $days = (int) $rawOption;
+            if ($days <= 0) {
+                $this->info('Purga omitida: los días de retención deben ser mayores a 0.');
 
-        $this->info("Deleted {$productsDeleted} products.");
+                return self::SUCCESS;
+            }
+        }
 
-        $this->info('Trash pruning completed.');
+        $cutoff = Carbon::now()->subDays($days);
+        $this->info("Purgando registros sin historial contable anteriores a {$days} días ({$cutoff->toDateTimeString()})...");
+
+        $result = $trashService->emptyTrash(
+            targetModel: 'all',
+            olderThan: $cutoff
+        );
+
+        foreach (($result['by_model'] ?? []) as $model => $deletedCount) {
+            if ($deletedCount > 0) {
+                $this->info(" - {$model}: {$deletedCount} eliminado(s) permanentemente.");
+            }
+        }
+
+        $this->info(
+            "Purga completada: {$result['processed_count']} eliminado(s), {$result['skipped_count']} protegido(s) por historial contable."
+        );
+
+        return self::SUCCESS;
     }
 }

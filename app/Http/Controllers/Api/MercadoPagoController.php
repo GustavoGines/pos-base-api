@@ -341,7 +341,7 @@ class MercadoPagoController extends Controller
                     transaction: $tx
                 ));
             } catch (\Throwable $e) {
-                Log::warning('No se pudo emitir evento WebSocket PaymentApprovedEvent (Reverb 8080 inactivo): ' . $e->getMessage());
+                Log::warning('No se pudo emitir evento WebSocket PaymentApprovedEvent (Reverb 8080 inactivo): '.$e->getMessage());
             }
         }
 

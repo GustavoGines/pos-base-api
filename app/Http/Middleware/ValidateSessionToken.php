@@ -47,7 +47,9 @@ class ValidateSessionToken
             ], 401);
         }
 
-        $user = User::withoutGlobalScope('visible')->where('session_token', $token)->first();
+        $user = User::withoutGlobalScope('visible')
+            ->where('session_token', $token)
+            ->first();
 
         if (! $user) {
             return response()->json([

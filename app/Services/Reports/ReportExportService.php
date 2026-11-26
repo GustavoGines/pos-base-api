@@ -112,10 +112,14 @@ class ReportExportService
     /**
      * Export Monthly Balance to Excel.
      */
-    public function exportMonthlyBalanceExcel(string $startMonth, string $endMonth, string $fiscalFilter = 'all'): BinaryFileResponse
-    {
+    public function exportMonthlyBalanceExcel(
+        string $startMonth,
+        string $endMonth,
+        string $fiscalFilter = 'all',
+        ?bool $includeExpenses = null
+    ): BinaryFileResponse {
         return Excel::download(
-            new MonthlyBalanceExport($startMonth, $endMonth, null, $fiscalFilter),
+            new MonthlyBalanceExport($startMonth, $endMonth, null, $fiscalFilter, $includeExpenses),
             'balance_mensual_'.$startMonth.'_al_'.$endMonth.'.xlsx'
         );
     }

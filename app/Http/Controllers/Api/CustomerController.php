@@ -11,6 +11,7 @@ use App\Models\CustomerTransaction;
 use App\Models\Sale;
 use App\Models\ThirdPartyCheck;
 use App\Models\User;
+use App\Services\TrashService;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -212,7 +213,7 @@ class CustomerController extends Controller
     /**
      * Remove the specified resource from storage.
      */
-    public function destroy(Customer $customer)
+    public function destroy(Request $request, Customer $customer)
     {
         if (abs((float) $customer->balance) > 0.001) {
             $msg = (float) $customer->balance > 0
@@ -224,6 +225,7 @@ class CustomerController extends Controller
             ], 403);
         }
 
+        TrashService::stampDeletedBy($customer, $request);
         $customer->delete();
 
         return response()->json(null, 204);

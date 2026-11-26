@@ -87,10 +87,10 @@ class ProcessInboundEcommerceWebhookJob implements ShouldQueue
                 content: json_encode($payload)
             ));
 
-            $externalOrderId = $parsed['external_order_id'] 
-                ?? $payload['order_id'] 
-                ?? $payload['order_number'] 
-                ?? $payload['id'] 
+            $externalOrderId = $parsed['external_order_id']
+                ?? $payload['order_id']
+                ?? $payload['order_number']
+                ?? $payload['id']
                 ?? null;
 
             if ($externalOrderId !== null) {
@@ -351,7 +351,7 @@ class ProcessInboundEcommerceWebhookJob implements ShouldQueue
                 }
 
                 // FINDING-STOCK-02: Propagar recálculo de combos virtuales que contienen a los productos deducidos
-                $affectedCombos = app(\App\Services\StockService::class)->recalculateAndGetAffectedParentCombos(array_keys($affectedProductsToPropagate));
+                $affectedCombos = app(StockService::class)->recalculateAndGetAffectedParentCombos(array_keys($affectedProductsToPropagate));
                 foreach ($affectedCombos as $comboId) {
                     $comboProd = Product::with('children')->find($comboId);
                     if ($comboProd) {

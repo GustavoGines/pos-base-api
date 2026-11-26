@@ -25,6 +25,7 @@ class BlockTwoRegressionTest extends TestCase
     use RefreshDatabase;
 
     private User $admin;
+
     private CashShift $shift;
 
     protected function setUp(): void

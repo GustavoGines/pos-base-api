@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\Sale;
 use App\Models\User;
 use Closure;
 use Illuminate\Http\Request;
@@ -98,7 +99,8 @@ class EnsurePermissionOrPin
                 ], 429);
             }
 
-            // CRÍTICO: withoutGlobalScope('visible') asegura que el usuario soporte (is_system=true) sea verificado
+            // CRÍTICO: withoutGlobalScope('visible') asegura que el usuario soporte (is_system=true) sea verificado,
+            // excluyendo siempre empleados archivados en Papelera (deleted_at IS NULL).
             $admins = User::withoutGlobalScope('visible')
                 ->where('role', 'admin')
                 ->whereNotNull('pin')
@@ -150,9 +152,9 @@ class EnsurePermissionOrPin
         }
 
         $routeSale = $request->route('sale');
-        $sale = $routeSale instanceof \App\Models\Sale
+        $sale = $routeSale instanceof Sale
             ? $routeSale
-            : (is_numeric($routeSale) ? \App\Models\Sale::with('electronicInvoice')->find((int) $routeSale) : null);
+            : (is_numeric($routeSale) ? Sale::with('electronicInvoice')->find((int) $routeSale) : null);
 
         if (! $sale) {
             return false;

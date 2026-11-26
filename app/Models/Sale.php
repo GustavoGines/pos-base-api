@@ -69,27 +69,27 @@ class Sale extends Model
 
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class)->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function cashier(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'cashier_id');
+        return $this->belongsTo(User::class, 'cashier_id')->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function customer(): BelongsTo
     {
-        return $this->belongsTo(Customer::class);
+        return $this->belongsTo(Customer::class)->withTrashed();
     }
 
     public function voidedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'voided_by_user_id');
+        return $this->belongsTo(User::class, 'voided_by_user_id')->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function voidAuthorizedByAdmin(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'void_authorized_by_admin_id');
+        return $this->belongsTo(User::class, 'void_authorized_by_admin_id')->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function deliveryNote()

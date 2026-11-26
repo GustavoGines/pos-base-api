@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Models\SupplierInvoice;
+use App\Services\BatchStockService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 
@@ -100,7 +101,7 @@ class UpdateSupplierInvoiceRequest extends FormRequest
             'items.*.new_sale_price' => 'nullable|numeric|min:0',
             'items.*.expiration_date' => 'nullable|date',
             'items.*.batch_code' => 'nullable|string|max:64',
-            'items.*.batch_id' => \App\Services\BatchStockService::hasLotTrackingSchema()
+            'items.*.batch_id' => BatchStockService::hasLotTrackingSchema()
                 ? 'nullable|integer|exists:product_batches,id'
                 : 'nullable|integer',
             'items.*.link_supplier' => 'nullable|boolean',

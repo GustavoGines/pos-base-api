@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Product;
 use App\Models\User;
+use App\Repositories\SalesAnalyticsRepository;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -270,7 +271,7 @@ class CartPriceCostUpdateTest extends TestCase
         $saleRes->assertStatus(201);
 
         // 1. Reporte de Ganancias usa unit_cost_price ($1500 * 2 = $3000) -> Ganancia = $2000
-        $repo = app(\App\Repositories\SalesAnalyticsRepository::class);
+        $repo = app(SalesAnalyticsRepository::class);
         $report = $repo->getProfitReport(now()->toDateString(), now()->toDateString(), 'category');
         $group = $report->first();
         $this->assertNotNull($group);

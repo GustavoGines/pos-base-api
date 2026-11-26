@@ -19,7 +19,7 @@ class BulkPriceHistory extends Model
 
     public function user()
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class)->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function items()

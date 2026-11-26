@@ -394,18 +394,41 @@ class ReportController extends Controller
 
     // ─── Endpoint: Balance Mensual Flexible ──────────────────────────────────
 
+    private function hasExpensesFeatureEnabled(): bool
+    {
+        $hasSettingsConfigured = BusinessSetting::whereIn('key', ['app_plan', 'license_features_dict'])->exists();
+        if (! $hasSettingsConfigured) {
+            return true;
+        }
+
+        return BusinessSetting::isFeatureEnabled('expenses');
+    }
+
     private function getMonthlyBalanceData(string $startMonth, string $endMonth, string $fiscalFilter = 'all')
     {
-        $cacheKey = ReportCacheService::key('balance_monthly', $startMonth, $endMonth, $fiscalFilter);
+        $includeExpenses = $this->hasExpensesFeatureEnabled();
+        $cacheKey = ReportCacheService::key(
+            'balance_monthly',
+            $startMonth,
+            $endMonth,
+            $fiscalFilter,
+            $includeExpenses ? 'exp1' : 'exp0'
+        );
 
-        return ReportCacheService::remember($cacheKey, 900, function () use ($startMonth, $endMonth, $fiscalFilter) {
-            return $this->getMonthlyBalanceDataUncached($startMonth, $endMonth, $fiscalFilter);
+        return ReportCacheService::remember($cacheKey, 900, function () use ($startMonth, $endMonth, $fiscalFilter, $includeExpenses) {
+            return $this->getMonthlyBalanceDataUncached($startMonth, $endMonth, $fiscalFilter, $includeExpenses);
         });
     }
 
-    private function getMonthlyBalanceDataUncached(string $startMonth, string $endMonth, string $fiscalFilter = 'all')
-    {
-        return $this->analyticsRepo->getMonthlyBalance($startMonth, $endMonth, $fiscalFilter);
+    private function getMonthlyBalanceDataUncached(
+        string $startMonth,
+        string $endMonth,
+        string $fiscalFilter = 'all',
+        ?bool $includeExpenses = null
+    ) {
+        $resolvedIncludeExpenses = $includeExpenses ?? $this->hasExpensesFeatureEnabled();
+
+        return $this->analyticsRepo->getMonthlyBalance($startMonth, $endMonth, $fiscalFilter, $resolvedIncludeExpenses);
     }
 
     public function monthlyBalance(Request $request)
@@ -420,6 +443,7 @@ class ReportController extends Controller
             'start_month' => $startMonth,
             'end_month' => $endMonth,
             'fiscal_filter' => $fiscalFilter,
+            'expenses_included' => (bool) ($data['totals']['expenses_included'] ?? true),
             'months' => $data['months'],
             'totals' => $data['totals'],
         ]);
@@ -430,8 +454,9 @@ class ReportController extends Controller
         $startMonth = $request->query('start_month', Carbon::now()->subMonths(5)->format('Y-m'));
         $endMonth = $request->query('end_month', Carbon::now()->format('Y-m'));
         $fiscalFilter = (string) $request->query('fiscal_filter', 'all');
+        $includeExpenses = $this->hasExpensesFeatureEnabled();
 
-        return $this->exportService->exportMonthlyBalanceExcel($startMonth, $endMonth, $fiscalFilter);
+        return $this->exportService->exportMonthlyBalanceExcel($startMonth, $endMonth, $fiscalFilter, $includeExpenses);
     }
 
     public function exportMonthlyBalancePdf(Request $request)

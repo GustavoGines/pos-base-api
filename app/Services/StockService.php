@@ -8,6 +8,7 @@ use App\Models\DeliveryNote;
 use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SaleItem;
+use App\Models\SaleItemBatchAllocation;
 use App\Models\StockMovement;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
@@ -34,7 +35,7 @@ class StockService
     protected function hasSaleBatchAllocations(Sale $sale, Product $product): bool
     {
         return BatchStockService::hasLotTrackingSchema()
-            && \App\Models\SaleItemBatchAllocation::where('sale_id', $sale->id)
+            && SaleItemBatchAllocation::where('sale_id', $sale->id)
                 ->where('product_id', $product->id)
                 ->whereColumn('quantity', '>', 'restored_quantity')
                 ->exists();
@@ -775,7 +776,7 @@ class StockService
             return (float) $product->cost_price;
         }
 
-        $allocations = \App\Models\SaleItemBatchAllocation::where('sale_id', $sale->id)
+        $allocations = SaleItemBatchAllocation::where('sale_id', $sale->id)
             ->where('product_id', $product->id)
             ->whereColumn('quantity', '>', 'restored_quantity')
             ->get();
@@ -809,11 +810,12 @@ class StockService
             'notes' => $notes,
         ]);
     }
+
     /**
      * Obtiene los IDs de todos los combos padres que contienen a los productos dados como ingredientes,
      * para su propagación y sincronización de stock virtual hacia plataformas e-commerce.
      *
-     * @param array<int> $ingredientProductIds
+     * @param  array<int>  $ingredientProductIds
      * @return array<int> IDs de los combos padres afectados
      */
     public function recalculateAndGetAffectedParentCombos(array $ingredientProductIds): array
@@ -830,5 +832,4 @@ class StockService
             ->values()
             ->toArray();
     }
-
 }

@@ -4,9 +4,12 @@ namespace Tests\Feature;
 
 use App\Models\Offer;
 use App\Models\Product;
+use App\Models\Quote;
+use App\Models\QuoteItem;
 use App\Models\User;
-use Carbon\Carbon;
+use App\Services\DiscountAuthorizationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Tests\TestCase;
 
 class OfferHistoryAndRelaunchTest extends TestCase
@@ -14,7 +17,9 @@ class OfferHistoryAndRelaunchTest extends TestCase
     use RefreshDatabase;
 
     protected $admin;
+
     protected $product1;
+
     protected $product2;
 
     protected function setUp(): void
@@ -293,14 +298,14 @@ class OfferHistoryAndRelaunchTest extends TestCase
         ]);
 
         // Presupuesto emitido ayer cuando existía una oferta de 20% OFF ($800 sobre $1000)
-        $quote = \App\Models\Quote::create([
+        $quote = Quote::create([
             'quote_number' => 'PRE-000999',
             'status' => 'pending',
             'subtotal' => 800,
             'total' => 800,
             'price_list' => 'base',
         ]);
-        \App\Models\QuoteItem::create([
+        QuoteItem::create([
             'quote_id' => $quote->id,
             'product_id' => $this->product1->id,
             'product_name' => $this->product1->name,
@@ -309,10 +314,10 @@ class OfferHistoryAndRelaunchTest extends TestCase
             'subtotal' => 800,
         ]);
 
-        $service = app(\App\Services\DiscountAuthorizationService::class);
+        $service = app(DiscountAuthorizationService::class);
 
         // 1. Con quote_id válido, el precio de $800 está autorizado aunque hoy no haya oferta activa
-        $reqWithQuote = \Illuminate\Http\Request::create('/api/pos/sale', 'POST', [
+        $reqWithQuote = Request::create('/api/pos/sale', 'POST', [
             'user_id' => $cashier->id,
             'quote_id' => $quote->id,
             'items' => [
@@ -322,7 +327,7 @@ class OfferHistoryAndRelaunchTest extends TestCase
         $this->assertNull($service->validateItemDiscounts($reqWithQuote, $reqWithQuote->input('items')));
 
         // 2. Sin quote_id (o con un precio menor al del presupuesto, ej. $700), exige autorización (403)
-        $reqLowerThanQuote = \Illuminate\Http\Request::create('/api/pos/sale', 'POST', [
+        $reqLowerThanQuote = Request::create('/api/pos/sale', 'POST', [
             'user_id' => $cashier->id,
             'quote_id' => $quote->id,
             'items' => [

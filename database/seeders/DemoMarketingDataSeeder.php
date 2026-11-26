@@ -15,7 +15,6 @@ use App\Models\ThirdPartyCheck;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;
-use Illuminate\Support\Facades\DB;
 
 class DemoMarketingDataSeeder extends Seeder
 {

@@ -8,6 +8,7 @@ use App\Models\BusinessSetting;
 use App\Models\CashShift;
 use App\Models\Customer;
 use App\Models\CustomerTransaction;
+use App\Models\ElectronicInvoice;
 use App\Models\PaymentMethod;
 use App\Models\Product;
 use App\Models\Sale;
@@ -379,7 +380,7 @@ class ProfessionalServicesAndCustomerHistoryTest extends TestCase
             'cashier_id' => $this->adminUser->id,
         ]);
 
-        \App\Models\ElectronicInvoice::create([
+        ElectronicInvoice::create([
             'sale_id' => $saleA->id,
             'voucher_type' => 1,
             'voucher_letter' => 'A',

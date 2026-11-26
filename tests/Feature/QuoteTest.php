@@ -260,7 +260,7 @@ class QuoteTest extends TestCase
         $response = $this->deleteJson("/api/quotes/{$quote->id}");
 
         $response->assertStatus(200);
-        $this->assertDatabaseMissing('quotes', ['id' => $quote->id]);
+        $this->assertSoftDeleted('quotes', ['id' => $quote->id]);
     }
 
     // ── Q-05: Filtro 'expired' muestra presupuestos vencidos ─────────────────

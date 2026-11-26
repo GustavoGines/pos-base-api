@@ -4,9 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\CashRegister;
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use App\Services\CashShiftService;
+use App\Services\TrashService;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 
 class CashRegisterController extends Controller
 {
@@ -41,7 +42,7 @@ class CashRegisterController extends Controller
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'name' => ['required', 'string', 'max:255', Rule::unique('cash_registers', 'name')->whereNull('deleted_at')],
+            'name' => ['required', 'string', 'max:255', SchemaSafeSoftDeletes::uniqueNotDeleted('cash_registers', 'name')],
         ]);
 
         $register = CashRegister::create([
@@ -61,7 +62,7 @@ class CashRegisterController extends Controller
         }
 
         $validated = $request->validate([
-            'name' => ['sometimes', 'string', 'max:255', Rule::unique('cash_registers', 'name')->ignore($id)->whereNull('deleted_at')],
+            'name' => ['sometimes', 'string', 'max:255', SchemaSafeSoftDeletes::uniqueNotDeleted('cash_registers', 'name')->ignore($id)],
             'is_active' => 'sometimes|boolean',
         ]);
 
@@ -70,7 +71,7 @@ class CashRegisterController extends Controller
         return response()->json($register);
     }
 
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
         $register = CashRegister::findOrFail($id);
 
@@ -84,17 +85,10 @@ class CashRegisterController extends Controller
             ], 422);
         }
 
-        // En lugar de borrar físicamente, podríamos forzar soft delete si hubiera,
-        // pero preferible desactivar si hay turnos vinculados.
-        if ($register->shifts()->count() > 0) {
-            $register->update(['is_active' => false]);
-            $register->delete(); // Soft delete because of the trait
+        $register->update(['is_active' => false]);
+        TrashService::stampDeletedBy($register, $request);
+        $register->delete();
 
-            return response()->json(['message' => 'Caja desactivada correctamente (Soft delete aplicado).']);
-        }
-
-        $register->forceDelete();
-
-        return response()->json(['message' => 'Caja eliminada con éxito.']);
+        return response()->json(['message' => 'Caja enviada a la papelera correctamente.']);
     }
 }

@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\ProcessSaleRequest;
 use App\Models\Product;
 use App\Models\ProductBatch;
+use App\Services\BatchStockService;
 use App\Services\DiscountAuthorizationService;
 use App\Services\SaleService;
 use Illuminate\Http\JsonResponse;
@@ -18,6 +19,7 @@ class PosController extends Controller
     public function __construct(
         protected DiscountAuthorizationService $discountAuthService
     ) {}
+
     public function searchProducts(Request $request)
     {
         $query = $request->query('query');
@@ -61,7 +63,7 @@ class PosController extends Controller
      */
     public function scanBatch(Request $request): JsonResponse
     {
-        if (! \App\Services\BatchStockService::hasLotTrackingSchema()) {
+        if (! BatchStockService::hasLotTrackingSchema()) {
             return response()->json(['message' => 'El módulo de lotes requiere ejecutar las migraciones pendientes.'], 503);
         }
 

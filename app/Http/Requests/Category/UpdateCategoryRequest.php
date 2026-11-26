@@ -2,10 +2,10 @@
 
 namespace App\Http\Requests\Category;
 
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
 
 class UpdateCategoryRequest extends FormRequest
 {
@@ -33,12 +33,12 @@ class UpdateCategoryRequest extends FormRequest
         $categoryId = $this->route('category')?->id ?? $this->route('category');
 
         $rules = [
-            'name' => ['sometimes', 'string', 'max:255', Rule::unique('categories')->ignore($categoryId)],
+            'name' => ['sometimes', 'string', 'max:255', SchemaSafeSoftDeletes::uniqueNotDeleted('categories', 'name')->ignore($categoryId)],
             'description' => 'nullable|string',
         ];
 
         if ($isPremium) {
-            $rules['rubro_id'] = ['sometimes', 'nullable', 'integer', 'min:1', 'exists:rubros,id'];
+            $rules['rubro_id'] = ['sometimes', 'nullable', 'integer', 'min:1', SchemaSafeSoftDeletes::existsNotDeleted('rubros', 'id')];
         }
 
         return $rules;

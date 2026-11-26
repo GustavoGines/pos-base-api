@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Constants\Permissions;
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\EnsurePermissionOrPin;
 use App\Http\Requests\StoreProductRequest;
 use App\Http\Requests\UpdateProductRequest;
 use App\Jobs\SyncProductStockToPlatformsJob;
@@ -16,6 +18,7 @@ use App\Services\BatchStockService;
 use App\Services\InventoryAlertService;
 use App\Services\ProductionOrderService;
 use App\Services\ReportCacheService;
+use App\Services\TrashService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -152,7 +155,7 @@ class ProductController extends Controller
                 $query->where('products.needs_catalog_review', true)
                     ->orderBy('products.id', $sortDir);
             } else {
-                $column = $sortBy === 'name' ? 'products.name' : 'products.' . $sortBy;
+                $column = $sortBy === 'name' ? 'products.name' : 'products.'.$sortBy;
                 $query->orderBy($column, $sortDir);
             }
         } else {
@@ -454,9 +457,12 @@ class ProductController extends Controller
         return response()->json($product->load($this->productRelations()));
     }
 
-    public function destroy(Product $product)
+    public function destroy(Request $request, Product $product)
     {
+        TrashService::stampDeletedBy($product, $request);
         $product->delete();
+        ReportCacheService::flush();
+        SyncProductStockToPlatformsJob::dispatchForProducts([$product->id]);
 
         return response()->json(null, 204);
     }
@@ -586,12 +592,12 @@ class ProductController extends Controller
         $action = $validated['action'] ?? 'snooze_days';
 
         if (in_array($action, ['clear_expiration', 'update_expiration'], true)) {
-            $permissionMiddleware = app(\App\Http\Middleware\EnsurePermissionOrPin::class);
+            $permissionMiddleware = app(EnsurePermissionOrPin::class);
             $authCheck = $permissionMiddleware->handle(
                 $request,
                 fn () => response('', 200),
-                \App\Constants\Permissions::MANAGE_CATALOG,
-                \App\Constants\Permissions::ADJUST_STOCK
+                Permissions::MANAGE_CATALOG,
+                Permissions::ADJUST_STOCK
             );
             if ($authCheck->getStatusCode() !== 200) {
                 return $authCheck;

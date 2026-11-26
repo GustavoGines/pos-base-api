@@ -35,7 +35,7 @@ class ThirdPartyCheck extends Model
 
     public function customer(): BelongsTo
     {
-        return $this->belongsTo(Customer::class);
+        return $this->belongsTo(Customer::class)->withTrashed();
     }
 
     public function sale(): BelongsTo
@@ -48,16 +48,16 @@ class ThirdPartyCheck extends Model
      */
     public function supplier(): BelongsTo
     {
-        return $this->belongsTo(Supplier::class);
+        return $this->belongsTo(Supplier::class)->withTrashed();
     }
 
     public function statusChangedByUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'status_changed_by_user_id');
+        return $this->belongsTo(User::class, 'status_changed_by_user_id')->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function statusAuthorizedByAdmin(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'status_authorized_by_admin_id');
+        return $this->belongsTo(User::class, 'status_authorized_by_admin_id')->withoutGlobalScope('visible')->withTrashed();
     }
 }

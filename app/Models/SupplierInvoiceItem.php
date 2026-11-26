@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\BatchStockService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -34,7 +35,7 @@ class SupplierInvoiceItem extends Model
     protected static function booted(): void
     {
         static::saving(function (SupplierInvoiceItem $item) {
-            if (! \App\Services\BatchStockService::hasLotTrackingSchema()) {
+            if (! BatchStockService::hasLotTrackingSchema()) {
                 unset(
                     $item->attributes['batch_id'],
                     $item->attributes['batch_code'],
@@ -46,7 +47,7 @@ class SupplierInvoiceItem extends Model
 
     public function invoice()
     {
-        return $this->belongsTo(SupplierInvoice::class, 'supplier_invoice_id');
+        return $this->belongsTo(SupplierInvoice::class, 'supplier_invoice_id')->withTrashed();
     }
 
     public function product()

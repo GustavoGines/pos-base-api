@@ -10,6 +10,7 @@ use App\Models\Product;
 use App\Models\ProductBatch;
 use App\Models\StockMovement;
 use App\Services\BatchStockService;
+use App\Services\StockService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -129,7 +130,7 @@ class StockController extends Controller
 
                 // FINDING-STOCK-01: Sincronizar stock y propagar combos padres hacia plataformas e-commerce
                 if ($validated['quantity'] > 0) {
-                    $affectedCombos = app(\App\Services\StockService::class)->recalculateAndGetAffectedParentCombos([$lockedProduct->id]);
+                    $affectedCombos = app(StockService::class)->recalculateAndGetAffectedParentCombos([$lockedProduct->id]);
                     $allToSync = array_values(array_unique(array_merge([$lockedProduct->id], $affectedCombos)));
                     SyncProductStockToPlatformsJob::dispatchForProducts($allToSync);
                 }

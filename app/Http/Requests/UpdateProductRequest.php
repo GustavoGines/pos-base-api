@@ -2,9 +2,9 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use App\Models\Product;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 
 class UpdateProductRequest extends FormRequest
@@ -59,7 +59,7 @@ class UpdateProductRequest extends FormRequest
                 'sometimes',
                 'string',
                 'max:255',
-                Rule::unique('products')->ignore($productId)->whereNull('deleted_at'),
+                SchemaSafeSoftDeletes::uniqueNotDeleted('products', 'name')->ignore($productId),
             ],
             'barcode' => [
                 'nullable',
@@ -71,7 +71,6 @@ class UpdateProductRequest extends FormRequest
                     }
                     $conflicting = Product::where('barcode', $trimmed)
                         ->when($productId, fn ($q) => $q->where('id', '!=', $productId))
-                        ->whereNull('deleted_at')
                         ->first(['id', 'name']);
                     if ($conflicting) {
                         $fail("Este código de barras (EAN) ya está asignado a otro producto («{$conflicting->name}»).");
@@ -141,17 +140,17 @@ class UpdateProductRequest extends FormRequest
             'has_production_recipe' => 'boolean',
             'recipe_yield_quantity' => 'nullable|numeric|min:0.001',
             'recipe_ingredients' => 'nullable|array',
-            'recipe_ingredients.*.id' => 'required_with:recipe_ingredients|integer|exists:products,id',
+            'recipe_ingredients.*.id' => ['required_with:recipe_ingredients', 'integer', SchemaSafeSoftDeletes::existsNotDeleted('products', 'id')],
             'recipe_ingredients.*.quantity' => 'required_with:recipe_ingredients|numeric|min:0.001',
             'recipe_ingredients.*.waste_pct' => 'nullable|numeric|min:0|max:95',
             'batch_code' => 'nullable|string|max:64',
-            'category_id' => ['nullable', 'integer', 'exists:categories,id'],
-            'brand_id' => 'nullable|exists:brands,id',
-            'supplier_id' => ['nullable', Rule::exists('suppliers', 'id')->whereNull('deleted_at')],
+            'category_id' => ['nullable', 'integer', SchemaSafeSoftDeletes::existsNotDeleted('categories', 'id')],
+            'brand_id' => ['nullable', SchemaSafeSoftDeletes::existsNotDeleted('brands', 'id')],
+            'supplier_id' => ['nullable', SchemaSafeSoftDeletes::existsNotDeleted('suppliers', 'id')],
             'is_combo' => 'boolean',
             'is_service' => 'boolean',
             'combo_ingredients' => 'nullable|array|required_if:is_combo,true',
-            'combo_ingredients.*.id' => 'required_with:combo_ingredients|exists:products,id',
+            'combo_ingredients.*.id' => ['required_with:combo_ingredients', SchemaSafeSoftDeletes::existsNotDeleted('products', 'id')],
             'combo_ingredients.*.quantity' => 'required_with:combo_ingredients|numeric|min:0.001',
             'price_tiers' => 'nullable|array',
             'price_tiers.*.min_quantity' => 'required_with:price_tiers|numeric|min:1',
@@ -160,7 +159,7 @@ class UpdateProductRequest extends FormRequest
             'internal_code' => [
                 'nullable',
                 'string',
-                Rule::unique('products', 'internal_code')->ignore($productId)->whereNull('deleted_at'),
+                SchemaSafeSoftDeletes::uniqueNotDeleted('products', 'internal_code')->ignore($productId),
             ],
         ];
     }

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\CashShift;
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use App\Models\User;
 use App\Services\CashShiftService;
 use Exception;
@@ -99,8 +100,8 @@ class CashShiftController extends Controller
     {
         $validated = $request->validate([
             'opening_balance' => 'required|numeric|min:0',
-            'cash_register_id' => 'nullable|exists:cash_registers,id',
-            'user_id' => 'required|exists:users,id',
+            'cash_register_id' => ['nullable', SchemaSafeSoftDeletes::existsNotDeleted('cash_registers', 'id')],
+            'user_id' => ['required', SchemaSafeSoftDeletes::existsNotDeleted('users', 'id')],
         ]);
 
         try {
@@ -125,7 +126,7 @@ class CashShiftController extends Controller
     {
         $validated = $request->validate([
             'actual_balance' => 'required|numeric|min:0',
-            'closer_user_id' => 'nullable|exists:users,id',
+            'closer_user_id' => ['nullable', SchemaSafeSoftDeletes::existsNotDeleted('users', 'id')],
             'pin' => 'nullable|string',
         ]);
 
@@ -144,9 +145,11 @@ class CashShiftController extends Controller
             return response()->json(['message' => 'El PIN de seguridad es obligatorio para cerrar el turno de caja.'], 403);
         }
 
-        $user = User::withoutGlobalScope('visible')->find($closerUserId ?? $shift->user_id);
+        $user = $closerUserId
+            ? User::withoutGlobalScope('visible')->find($closerUserId)
+            : User::withoutGlobalScope('visible')->withTrashed()->find($shift->user_id);
         if (! $isLegacyNoPinRequest) {
-            if (! $user || ! Hash::check($validated['pin'], $user->pin)) {
+            if (! $user || $user->trashed() || ! Hash::check($validated['pin'], $user->pin)) {
                 return response()->json(['message' => 'PIN de autorización incorrecto.'], 403);
             }
         } elseif (! $user) {
@@ -196,7 +199,7 @@ class CashShiftController extends Controller
                     ], 429);
                 }
 
-                // Validar el PIN del admin
+                // Validar el PIN del admin activo
                 $admin = User::withoutGlobalScope('visible')
                     ->where('role', 'admin')
                     ->whereNotNull('pin')

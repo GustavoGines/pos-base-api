@@ -2,18 +2,20 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\SoftDeletes;
 
 class CashRegister extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, SchemaSafeSoftDeletes;
 
     protected $fillable = [
         'name',
         'is_active',
+        'deleted_by_id',
     ];
 
     protected $casts = [
@@ -23,5 +25,10 @@ class CashRegister extends Model
     public function shifts(): HasMany
     {
         return $this->hasMany(CashShift::class);
+    }
+
+    public function deletedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'deleted_by_id')->withoutGlobalScope('visible')->withTrashed();
     }
 }

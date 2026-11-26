@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Quote;
 use App\Models\QuoteItem;
+use App\Services\TrashService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -219,14 +220,15 @@ class QuoteController extends Controller
      * Protegido: no se pueden borrar presupuestos ya cobrados (approved)
      * para preservar la trazabilidad contable.
      */
-    public function destroy(Quote $quote)
+    public function destroy(Request $request, Quote $quote)
     {
         if ($quote->status === 'approved') {
             return response()->json(['message' => 'No se puede eliminar un presupuesto ya cobrado.'], 422);
         }
 
+        TrashService::stampDeletedBy($quote, $request);
         $quote->delete();
 
-        return response()->json(['message' => 'Presupuesto eliminado correctamente.']);
+        return response()->json(['message' => 'Presupuesto enviado a la papelera correctamente.']);
     }
 }

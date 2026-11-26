@@ -8,8 +8,11 @@ use PHPUnit\Framework\TestCase;
 class Ed25519CryptographicChallengeTest extends TestCase
 {
     private string $seed;
+
     private string $keyPair;
+
     private string $secretKey;
+
     private string $publicKey;
 
     protected function setUp(): void

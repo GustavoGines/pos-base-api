@@ -6,6 +6,7 @@ use App\Http\Middleware\EnsureLicenseIsActive;
 use App\Http\Middleware\EnsurePermissionOrPin;
 use App\Http\Middleware\EnsureUserIsAdmin;
 use App\Http\Middleware\ValidateSessionToken;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -37,5 +38,30 @@ return Application::configure(basePath: dirname(__DIR__))
             }
 
             return $request->expectsJson();
+        });
+
+        $exceptions->render(function (QueryException $e, Request $request) {
+            if (! $request->is('api/*') && ! $request->expectsJson()) {
+                return null;
+            }
+
+            $sqlState = (string) ($e->errorInfo[0] ?? $e->getCode() ?? '');
+            $driverCode = (int) ($e->errorInfo[1] ?? 0);
+            $isSchemaMismatch = in_array($sqlState, ['42S02', '42S22'], true)
+                || in_array($driverCode, [1054, 1146], true)
+                || str_contains($e->getMessage(), 'no such column')
+                || str_contains($e->getMessage(), 'no such table');
+
+            if ($isSchemaMismatch) {
+                return response()->json([
+                    'message' => 'La base de datos del servidor tiene actualizaciones de estructura pendientes. Complete la actualización del Servidor Principal e intente nuevamente.',
+                    'error_code' => 'DATABASE_MIGRATION_PENDING',
+                ], 500);
+            }
+
+            return response()->json([
+                'message' => 'Error interno de base de datos al procesar la solicitud.',
+                'error_code' => 'DATABASE_QUERY_ERROR',
+            ], 500);
         });
     })->create();

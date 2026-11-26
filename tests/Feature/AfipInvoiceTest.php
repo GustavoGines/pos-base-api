@@ -14,6 +14,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request as HttpClientRequest;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -723,7 +724,7 @@ class AfipInvoiceTest extends TestCase
             ->assertJsonPath('invoice.receiver_name', 'Marcos Fiado');
 
         // 10b. Legacy customer con doc_number = null y doc_type = 96 sin override -> no crashea validateDni('')
-        \Illuminate\Support\Facades\DB::table('customers')
+        DB::table('customers')
             ->where('id', $custSinDoc->id)
             ->update(['document_type' => 96]);
         $saleLegacy = $this->createTestSale(3500.00, $custSinDoc);

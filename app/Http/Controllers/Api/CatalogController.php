@@ -8,12 +8,15 @@ use App\Http\Requests\Catalog\BulkPriceUpdateRequest;
 use App\Http\Requests\Catalog\BulkUpdateProductsRequest;
 use App\Http\Requests\Catalog\ImportCatalogRequest;
 use App\Jobs\ImportCatalogJob;
+use App\Jobs\SyncProductStockToPlatformsJob;
 use App\Models\BulkPriceHistory;
 use App\Models\BulkPriceHistoryItem;
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use App\Models\Product;
 use App\Services\Catalog\CatalogExportService;
 use App\Services\Catalog\CatalogImportService;
 use App\Services\ReportCacheService;
+use App\Services\TrashService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -23,13 +26,24 @@ class CatalogController extends Controller
     public function bulkDelete(BulkDeleteProductsRequest $request)
     {
         $validated = $request->validated();
+        $ids = array_values(array_unique(array_map('intval', $validated['product_ids'])));
+        $actorId = TrashService::resolveActorId($request);
 
-        $count = DB::transaction(function () use ($validated) {
-            return Product::whereIn('id', $validated['product_ids'])->delete();
+        $count = DB::transaction(function () use ($ids, $actorId) {
+            if ($actorId !== null && SchemaSafeSoftDeletes::tableHasDeletedById('products')) {
+                Product::whereIn('id', $ids)->update(['deleted_by_id' => $actorId]);
+            }
+
+            return Product::whereIn('id', $ids)->delete();
         });
 
+        ReportCacheService::flush();
+        if (! empty($ids)) {
+            SyncProductStockToPlatformsJob::dispatchForProducts($ids);
+        }
+
         return response()->json([
-            'message' => "Se eliminaron exitosamente {$count} productos.",
+            'message' => "Se enviaron exitosamente {$count} productos a la papelera.",
             'deleted_count' => $count,
         ]);
     }

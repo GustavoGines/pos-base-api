@@ -2,13 +2,13 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\SoftDeletes;
 
 class SupplierInvoice extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, SchemaSafeSoftDeletes;
 
     protected $fillable = [
         'supplier_id',
@@ -78,17 +78,17 @@ class SupplierInvoice extends Model
 
     public function user()
     {
-        return $this->belongsTo(User::class)->withoutGlobalScopes();
+        return $this->belongsTo(User::class)->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function lastEditor()
     {
-        return $this->belongsTo(User::class, 'last_edited_by_id')->withoutGlobalScopes();
+        return $this->belongsTo(User::class, 'last_edited_by_id')->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function deletedBy()
     {
-        return $this->belongsTo(User::class, 'deleted_by_id')->withoutGlobalScopes();
+        return $this->belongsTo(User::class, 'deleted_by_id')->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function items()

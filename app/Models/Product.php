@@ -2,18 +2,19 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\SchemaSafeSoftDeletes;
+use App\Services\BatchStockService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\Schema;
 
 class Product extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, SchemaSafeSoftDeletes;
 
     protected $fillable = [
         'name', 'barcode', 'internal_code', 'supplier_sku', 'cost_price', 'selling_price', 'iva_rate',
@@ -23,7 +24,7 @@ class Product extends Model
         'track_batches', 'lot_deduction_policy', 'allow_sell_expired',
         'has_production_recipe', 'recipe_yield_quantity',
         'unit_type', 'purchase_package_name', 'conversion_factor', 'calc_config',
-        'category_id', 'brand_id', 'supplier_id', 'storage_location', 'technical_spec', 'image_path',
+        'category_id', 'brand_id', 'supplier_id', 'storage_location', 'technical_spec', 'image_path', 'deleted_by_id',
     ];
 
     protected $appends = ['image_url'];
@@ -71,14 +72,14 @@ class Product extends Model
     protected static function booted(): void
     {
         static::saving(function (Product $product) {
-            if (! \App\Services\BatchStockService::hasLotTrackingSchema()) {
+            if (! BatchStockService::hasLotTrackingSchema()) {
                 unset(
                     $product->attributes['track_batches'],
                     $product->attributes['lot_deduction_policy'],
                     $product->attributes['allow_sell_expired']
                 );
             }
-            if (! \App\Services\BatchStockService::hasProductionRecipeSchema()) {
+            if (! BatchStockService::hasProductionRecipeSchema()) {
                 unset(
                     $product->attributes['has_production_recipe'],
                     $product->attributes['recipe_yield_quantity']
@@ -123,17 +124,22 @@ class Product extends Model
 
     public function category(): BelongsTo
     {
-        return $this->belongsTo(Category::class);
+        return $this->belongsTo(Category::class)->withTrashed();
     }
 
     public function brand(): BelongsTo
     {
-        return $this->belongsTo(Brand::class);
+        return $this->belongsTo(Brand::class)->withTrashed();
     }
 
     public function supplier(): BelongsTo
     {
         return $this->belongsTo(Supplier::class)->withTrashed();
+    }
+
+    public function deletedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'deleted_by_id')->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function stockMovements(): HasMany

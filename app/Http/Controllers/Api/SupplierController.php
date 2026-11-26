@@ -4,14 +4,15 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\CashMovement;
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use App\Models\Product;
 use App\Models\Supplier;
 use App\Models\SupplierInvoice;
+use App\Services\TrashService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Validation\Rule;
 
 class SupplierController extends Controller
 {
@@ -35,7 +36,7 @@ class SupplierController extends Controller
     {
         $validator = Validator::make($request->all(), [
             'name' => 'required|string|max:255',
-            'cuit' => ['nullable', 'string', 'max:50', Rule::unique('suppliers', 'cuit')->whereNull('deleted_at')],
+            'cuit' => ['nullable', 'string', 'max:50', SchemaSafeSoftDeletes::uniqueNotDeleted('suppliers', 'cuit')],
             'tax_category' => 'nullable|string|max:50',
             'contact_name' => 'nullable|string|max:255',
             'phone' => 'nullable|string|max:50',
@@ -67,7 +68,7 @@ class SupplierController extends Controller
     {
         $validator = Validator::make($request->all(), [
             'name' => 'required|string|max:255',
-            'cuit' => ['nullable', 'string', 'max:50', Rule::unique('suppliers', 'cuit')->ignore($supplier->id)->whereNull('deleted_at')],
+            'cuit' => ['nullable', 'string', 'max:50', SchemaSafeSoftDeletes::uniqueNotDeleted('suppliers', 'cuit')->ignore($supplier->id)],
             'tax_category' => 'nullable|string|max:50',
             'contact_name' => 'nullable|string|max:255',
             'phone' => 'nullable|string|max:50',
@@ -86,9 +87,9 @@ class SupplierController extends Controller
         return response()->json($supplier, 200);
     }
 
-    public function destroy(Supplier $supplier)
+    public function destroy(Request $request, Supplier $supplier)
     {
-        return DB::transaction(function () use ($supplier) {
+        return DB::transaction(function () use ($request, $supplier) {
             // CP-09: Bloqueo pesimista antes de validar saldo y eliminar
             $lockedSupplier = Supplier::where('id', $supplier->id)->lockForUpdate()->firstOrFail();
 
@@ -99,9 +100,10 @@ class SupplierController extends Controller
                 return response()->json(['message' => 'No se puede eliminar un proveedor que tiene productos asociados.'], 422);
             }
 
+            TrashService::stampDeletedBy($lockedSupplier, $request);
             $lockedSupplier->delete();
 
-            return response()->json(['message' => 'Proveedor eliminado con éxito'], 200);
+            return response()->json(['message' => 'Proveedor enviado a la papelera con éxito'], 200);
         });
     }
 

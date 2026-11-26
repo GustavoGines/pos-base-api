@@ -5,7 +5,6 @@ namespace App\Http\Controllers;
 use App\Jobs\SyncProductStockToPlatformsJob;
 use App\Models\DeliveryNote;
 use App\Models\Sale;
-use App\Models\StockMovement;
 use App\Services\StockService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;

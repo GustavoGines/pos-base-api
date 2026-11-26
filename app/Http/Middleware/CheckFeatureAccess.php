@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\BusinessSetting;
 use App\Services\LicenseSyncService;
 use Closure;
 use Illuminate\Http\Request;
@@ -101,9 +102,9 @@ class CheckFeatureAccess
                 $businessType = (string) (DB::table('business_settings')
                     ->where('key', 'license_business_type')
                     ->value('value') ?? 'retail');
-                if (\App\Models\BusinessSetting::hasNativeBatchExpiration(
+                if (BusinessSetting::hasNativeBatchExpiration(
                     $businessType,
-                    \App\Models\BusinessSetting::getSecondaryBusinessTypes()
+                    BusinessSetting::getSecondaryBusinessTypes()
                 )) {
                     $isEnabled = true;
                 }

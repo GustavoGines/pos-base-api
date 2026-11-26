@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Jobs\SyncProductStockToPlatformsJob;
 use App\Models\Product;
 use App\Models\ProductionOrder;
+use App\Services\BatchStockService;
 use App\Services\ProductionOrderService;
 use App\Services\ReportCacheService;
 use App\Services\StockService;
@@ -26,7 +27,7 @@ class ProductionOrderController extends Controller
      */
     public function index(Request $request)
     {
-        if (! \App\Services\BatchStockService::hasProductionRecipeSchema()) {
+        if (! BatchStockService::hasProductionRecipeSchema()) {
             return response()->json(['data' => [], 'total' => 0]);
         }
 
@@ -79,7 +80,7 @@ class ProductionOrderController extends Controller
      */
     public function store(Request $request)
     {
-        if (! \App\Services\BatchStockService::hasProductionRecipeSchema() || ! \App\Services\BatchStockService::hasLotTrackingSchema()) {
+        if (! BatchStockService::hasProductionRecipeSchema() || ! BatchStockService::hasLotTrackingSchema()) {
             return response()->json([
                 'message' => 'El módulo de órdenes de producción requiere ejecutar las migraciones pendientes (php artisan migrate).',
             ], 503);
@@ -137,7 +138,7 @@ class ProductionOrderController extends Controller
      */
     public function storeBatch(Request $request)
     {
-        if (! \App\Services\BatchStockService::hasProductionRecipeSchema() || ! \App\Services\BatchStockService::hasLotTrackingSchema()) {
+        if (! BatchStockService::hasProductionRecipeSchema() || ! BatchStockService::hasLotTrackingSchema()) {
             return response()->json([
                 'message' => 'El módulo de órdenes de producción requiere ejecutar las migraciones pendientes (php artisan migrate).',
             ], 503);

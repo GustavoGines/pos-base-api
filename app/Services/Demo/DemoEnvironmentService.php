@@ -5,7 +5,7 @@ namespace App\Services\Demo;
 use App\Http\Controllers\Api\SystemController;
 use App\Models\BusinessSetting;
 use App\Models\CashRegister;
-use App\Models\ExpenseCategory;
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use App\Models\PaymentMethod;
 use App\Models\Product;
 use App\Models\Rubro;
@@ -101,19 +101,19 @@ class DemoEnvironmentService
         $maxSeededProductId = (int) ($settings['demo_max_seeded_product_id'] ?? 0);
 
         $productsCount = (int) DB::table('products')->whereNull('deleted_at')->count();
+        $trashedProductsCount = (int) DB::table('products')->whereNotNull('deleted_at')->count();
         $salesCount = (int) DB::table('sales')->count();
         $customersCount = (int) DB::table('customers')->whereNull('deleted_at')->count();
         $suppliersCount = (int) DB::table('suppliers')->whereNull('deleted_at')->count();
-        $quotesCount = Schema::hasTable('quotes') ? (int) DB::table('quotes')->count() : 0;
+        $quotesCount = Schema::hasTable('quotes')
+            ? (int) DB::table('quotes')
+                ->when(Schema::hasColumn('quotes', 'deleted_at'), fn ($q) => $q->whereNull('deleted_at'))
+                ->count()
+            : 0;
 
-        $hasAnyRecords = DB::table('products')->exists()
-            || DB::table('sales')->exists()
-            || DB::table('customers')->exists()
-            || DB::table('suppliers')->exists()
-            || DB::table('electronic_invoices')->exists();
+        $hasAnyRecords = $this->storeHasOperationalData();
 
-        $hasFiscalBlock = DB::table('electronic_invoices')->exists()
-            || DB::table('sales')->whereIn('invoice_status', ['invoiced', 'pending'])->exists();
+        $hasFiscalBlock = $this->hasFiscalBlock();
 
         $userAddedProducts = ($isDemoActive && $maxSeededProductId > 0)
             ? (int) DB::table('products')->where('id', '>', $maxSeededProductId)->whereNull('deleted_at')->count()
@@ -129,6 +129,7 @@ class DemoEnvironmentService
             'has_fiscal_block' => $hasFiscalBlock,
             'counts' => [
                 'products' => $productsCount,
+                'trashed_products' => $trashedProductsCount,
                 'sales' => $salesCount,
                 'customers' => $customersCount,
                 'suppliers' => $suppliersCount,
@@ -254,7 +255,7 @@ class DemoEnvironmentService
             }
 
             // Candado 4: Snapshot automático previo usando PDO nativo (sin depender de mysqldump)
-            $snapshotFilename = $this->createPreResetSafetySnapshot();
+            $snapshotFilename = $this->createPreResetSafetySnapshot('pre_demo_reset');
 
             // Recolectar rutas de archivos de productos/comprobantes antes de borrar (jamás logo ni AFIP)
             $publicFilesToDelete = $this->collectDemoPublicFiles();
@@ -265,6 +266,9 @@ class DemoEnvironmentService
                         if ($table === 'brands') {
                             if (Schema::hasTable('rubros')) {
                                 DB::table('rubros')->where('is_system', false)->delete();
+                                if (SchemaSafeSoftDeletes::tableHasDeletedAt('rubros')) {
+                                    DB::table('rubros')->where('is_system', true)->whereNotNull('deleted_at')->update(['deleted_at' => null]);
+                                }
                             }
                         }
 
@@ -344,13 +348,176 @@ class DemoEnvironmentService
         }
     }
 
-    private function storeHasOperationalData(): bool
+    /**
+     * Prepara una instalación en período de prueba (Trial) que conservaba datos no fiscales previos
+     * (ej. notebook de evaluación reutilizada) dejándola cero kilómetros y lista para el asistente inicial.
+     * Mantiene intacto el candado estricto de `purgeDemoData` sobre `/api/system/demo/reset`.
+     */
+    public function prepareCleanTrial(User $actor, string $adminPin, string $confirmationText, string $ipAddress): array
     {
-        return DB::table('products')->exists()
+        $isTrial = BusinessSetting::where('key', 'license_is_trial')->value('value') === '1';
+        if (! $isTrial) {
+            throw new DomainException('DEMO_ONLY_FOR_TRIALS:Solo las licencias en período de prueba permiten reiniciar la base de evaluación.', 403);
+        }
+
+        if (! $actor->isAdmin()) {
+            throw new DomainException('ADMIN_ONLY:Solo un usuario Administrador puede reiniciar el entorno de prueba.', 403);
+        }
+
+        if (strtoupper(trim($confirmationText)) !== 'REINICIAR PRUEBA') {
+            throw new DomainException('INVALID_CONFIRMATION_TEXT:Debés escribir exactamente la frase REINICIAR PRUEBA para confirmar.', 422);
+        }
+
+        $throttleKey = 'demo_reset_pin:'.$actor->id.':'.$ipAddress;
+        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
+            $seconds = RateLimiter::availableIn($throttleKey);
+            throw new DomainException("PIN_LOCKED_TEMPORARILY:Demasiados intentos erróneos de PIN. Operación bloqueada por {$seconds} segundos.", 429);
+        }
+
+        $pinMatched = false;
+        $admins = User::withoutGlobalScope('visible')
+            ->where('role', 'admin')
+            ->whereNotNull('pin')
+            ->get();
+        foreach ($admins as $admin) {
+            if (Hash::check(trim($adminPin), (string) $admin->pin)) {
+                $pinMatched = true;
+                break;
+            }
+        }
+
+        if (! $pinMatched) {
+            RateLimiter::hit($throttleKey, 300);
+            throw new DomainException('INVALID_ADMIN_PIN:El PIN de administrador ingresado es incorrecto.', 403);
+        }
+        RateLimiter::clear($throttleKey);
+
+        if ($this->hasFiscalBlock()) {
+            throw new DomainException('DEMO_RESET_BLOCKED_FISCAL_DATA:Se detectaron comprobantes fiscales electrónicos o pendientes en ARCA. Por seguridad tributaria no es posible limpiar la base automáticamente.', 409);
+        }
+
+        $lock = Cache::lock(self::LOCK_KEY, 60);
+        if (! $lock->get()) {
+            throw new DomainException('DEMO_OPERATION_IN_PROGRESS:Hay otra operación de entorno de prueba en curso. Reintentá en unos segundos.', 409);
+        }
+
+        try {
+            if (BusinessSetting::where('key', 'license_is_trial')->value('value') !== '1') {
+                throw new DomainException('DEMO_ONLY_FOR_TRIALS:La licencia ya no se encuentra en período de prueba.', 403);
+            }
+            if ($this->hasFiscalBlock()) {
+                throw new DomainException('DEMO_RESET_BLOCKED_FISCAL_DATA:Se detectaron comprobantes fiscales electrónicos en ARCA.', 409);
+            }
+
+            $snapshotFilename = $this->createPreResetSafetySnapshot('pre_clean_trial');
+            $publicFilesToDelete = $this->collectDemoPublicFiles();
+
+            Model::withoutEvents(function () {
+                DB::transaction(function () {
+                    $this->purgeOperationalTablesAndRehydrateBase(dismissOnboardingAfterPurge: false);
+                });
+            });
+
+            foreach ($publicFilesToDelete as $relPath) {
+                try {
+                    if ($relPath !== '' && Storage::disk('public')->exists($relPath)) {
+                        Storage::disk('public')->delete($relPath);
+                    }
+                } catch (\Throwable) {
+                }
+            }
+
+            ReportCacheService::flush();
+            BatchStockService::flushSchemaCache();
+            Cache::forget(LicenseSyncService::DB_ACTIVITY_CACHE_KEY);
+
+            return [
+                'cleaned' => true,
+                'snapshot_file' => $snapshotFilename,
+            ];
+        } finally {
+            optional($lock)->release();
+        }
+    }
+
+    private function purgeOperationalTablesAndRehydrateBase(bool $dismissOnboardingAfterPurge): void
+    {
+        foreach (self::PURGE_TABLES_CHILD_FIRST as $table) {
+            if ($table === 'brands') {
+                if (Schema::hasTable('rubros')) {
+                    DB::table('rubros')->where('is_system', false)->delete();
+                    if (SchemaSafeSoftDeletes::tableHasDeletedAt('rubros')) {
+                        DB::table('rubros')->where('is_system', true)->whereNotNull('deleted_at')->update(['deleted_at' => null]);
+                    }
+                }
+            }
+
+            if (Schema::hasTable($table)) {
+                DB::table($table)->delete();
+            }
+        }
+
+        $primaryRegister = CashRegister::withTrashed()->find(1);
+        if ($primaryRegister) {
+            if ($primaryRegister->trashed()) {
+                $primaryRegister->restore();
+            }
+            if (! $primaryRegister->is_active) {
+                $primaryRegister->update(['is_active' => true]);
+            }
+        } else {
+            CashRegister::create(['id' => 1, 'name' => 'Caja Principal', 'is_active' => true]);
+        }
+
+        (new PaymentMethodSeeder)->run();
+        (new ExpenseCategorySeeder)->run();
+
+        $businessType = (string) (BusinessSetting::where('key', 'license_business_type')->value('value') ?? 'retail');
+        $secondaryTypes = BusinessSetting::getSecondaryBusinessTypes();
+        app(SystemRubroSyncService::class)->sync($businessType, $secondaryTypes);
+
+        $prevTiers = BusinessSetting::where('key', 'demo_prev_enable_advanced_price_tiers')->value('value');
+        if ($prevTiers !== null) {
+            if ($prevTiers === '__NULL__') {
+                BusinessSetting::where('key', 'enable_advanced_price_tiers')->delete();
+            } else {
+                BusinessSetting::updateOrCreate(
+                    ['key' => 'enable_advanced_price_tiers'],
+                    ['value' => $prevTiers]
+                );
+            }
+        }
+
+        BusinessSetting::updateOrCreate(['key' => 'demo_mode_active'], ['value' => '0']);
+        BusinessSetting::updateOrCreate(
+            ['key' => 'demo_onboarding_dismissed'],
+            ['value' => $dismissOnboardingAfterPurge ? '1' : '0']
+        );
+        BusinessSetting::whereIn('key', [
+            'demo_seeded_at',
+            'demo_max_seeded_product_id',
+            'demo_prev_enable_advanced_price_tiers',
+        ])->delete();
+
+        // Reiniciar anchors de IDs sin retroceder jamás license_max_observed_at ni last_license_check
+        BusinessSetting::updateOrCreate(['key' => 'license_clock_anchor_sale_id'], ['value' => '0']);
+        BusinessSetting::updateOrCreate(['key' => 'license_clock_anchor_shift_id'], ['value' => '0']);
+
+        app(StockService::class)->resetPopularityCounts();
+    }
+
+    public function storeHasOperationalData(): bool
+    {
+        return DB::table('products')->whereNull('deleted_at')->exists()
             || DB::table('sales')->exists()
-            || DB::table('customers')->exists()
-            || DB::table('suppliers')->exists()
-            || DB::table('electronic_invoices')->exists();
+            || DB::table('customers')->whereNull('deleted_at')->exists()
+            || DB::table('suppliers')->whereNull('deleted_at')->exists()
+            || DB::table('electronic_invoices')->exists()
+            || (Schema::hasTable('quotes') && DB::table('quotes')
+                ->when(Schema::hasColumn('quotes', 'deleted_at'), fn ($q) => $q->whereNull('deleted_at'))
+                ->exists())
+            || (Schema::hasTable('supplier_invoices') && DB::table('supplier_invoices')->whereNull('deleted_at')->exists())
+            || (Schema::hasTable('cash_movements') && DB::table('cash_movements')->whereNull('deleted_at')->exists());
     }
 
     private function hasFiscalBlock(): bool
@@ -359,20 +526,21 @@ class DemoEnvironmentService
             || DB::table('sales')->whereIn('invoice_status', ['invoiced', 'pending'])->exists();
     }
 
-    private function createPreResetSafetySnapshot(): ?string
+    private function createPreResetSafetySnapshot(string $prefix = 'pre_demo_reset'): ?string
     {
         $backupDir = storage_path('app/private/backups');
         if (! is_dir($backupDir) && ! @mkdir($backupDir, 0755, true)) {
             throw new \RuntimeException('No se pudo preparar el directorio de respaldo preventivo antes de limpiar.');
         }
 
-        $filename = 'pre_demo_reset_'.now()->format('Ymd_His').'_'.Str::random(6).'.sql';
+        $safePrefix = preg_replace('/[^a-z0-9_]/i', '_', $prefix) ?: 'pre_demo_reset';
+        $filename = $safePrefix.'_'.now()->format('Ymd_His').'_'.Str::random(6).'.sql';
         $fullPath = $backupDir.DIRECTORY_SEPARATOR.$filename;
 
         app(SystemController::class)->writeSqlDump($fullPath);
 
-        // Conservar únicamente los últimos 2 snapshots preventivos
-        $existing = glob($backupDir.DIRECTORY_SEPARATOR.'pre_demo_reset_*.sql') ?: [];
+        // Conservar únicamente los últimos 2 snapshots preventivos por tipo
+        $existing = glob($backupDir.DIRECTORY_SEPARATOR.$safePrefix.'_*.sql') ?: [];
         if (count($existing) > 2) {
             usort($existing, fn (string $a, string $b) => filemtime($a) <=> filemtime($b));
             $toDelete = array_slice($existing, 0, count($existing) - 2);
@@ -415,6 +583,36 @@ class DemoEnvironmentService
 
     private function runSeedTransaction(User $actor): array
     {
+        // 0. Si existían únicamente registros en Papelera (SoftDeletes) sin ventas ni comprobantes fiscales,
+        // limpiar las tablas operativas en orden topológico estricto hijo -> padre antes de sembrar para evitar colisiones FK 1451.
+        $hasTrashedRecords = DB::table('products')->whereNotNull('deleted_at')->exists()
+            || DB::table('customers')->whereNotNull('deleted_at')->exists()
+            || DB::table('suppliers')->whereNotNull('deleted_at')->exists()
+            || (Schema::hasTable('supplier_invoices') && DB::table('supplier_invoices')->whereNotNull('deleted_at')->exists())
+            || (Schema::hasTable('cash_movements') && DB::table('cash_movements')->whereNotNull('deleted_at')->exists())
+            || (Schema::hasTable('quotes') && Schema::hasColumn('quotes', 'deleted_at') && DB::table('quotes')->whereNotNull('deleted_at')->exists())
+            || (Schema::hasTable('offers') && Schema::hasColumn('offers', 'deleted_at') && DB::table('offers')->whereNotNull('deleted_at')->exists())
+            || (Schema::hasTable('categories') && Schema::hasColumn('categories', 'deleted_at') && DB::table('categories')->whereNotNull('deleted_at')->exists())
+            || (Schema::hasTable('brands') && Schema::hasColumn('brands', 'deleted_at') && DB::table('brands')->whereNotNull('deleted_at')->exists())
+            || (Schema::hasTable('rubros') && Schema::hasColumn('rubros', 'deleted_at') && DB::table('rubros')->whereNotNull('deleted_at')->exists())
+            || (Schema::hasTable('expense_categories') && Schema::hasColumn('expense_categories', 'deleted_at') && DB::table('expense_categories')->whereNotNull('deleted_at')->exists());
+
+        if ($hasTrashedRecords) {
+            foreach (self::PURGE_TABLES_CHILD_FIRST as $table) {
+                if ($table === 'brands') {
+                    if (Schema::hasTable('rubros')) {
+                        DB::table('rubros')->where('is_system', false)->delete();
+                        if (Schema::hasColumn('rubros', 'deleted_at')) {
+                            DB::table('rubros')->where('is_system', true)->whereNotNull('deleted_at')->update(['deleted_at' => null]);
+                        }
+                    }
+                }
+                if (Schema::hasTable($table)) {
+                    DB::table($table)->delete();
+                }
+            }
+        }
+
         $now = now();
         $nowStr = $now->format('Y-m-d H:i:s');
 

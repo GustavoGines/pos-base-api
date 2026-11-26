@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\BusinessSetting;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class InventoryAlertService
@@ -56,7 +57,7 @@ class InventoryAlertService
 
             $now = now();
             $products = $rawRows->map(function ($r) use ($now, $periodDays) {
-                $createdAt = $r->created_at ? \Carbon\Carbon::parse($r->created_at) : $now->copy()->subDays($periodDays);
+                $createdAt = $r->created_at ? Carbon::parse($r->created_at) : $now->copy()->subDays($periodDays);
                 $ageDays = max(0, (int) $createdAt->diffInDays($now));
                 $effectiveDays = min(max($ageDays, 1), $periodDays);
                 $totalSold = (float) $r->total_sold;
@@ -185,10 +186,10 @@ class InventoryAlertService
      * @return array{stage: int, stage_code: string, alert_level: string, label: string, days_until: int}|null
      */
     public static function classifyExpirationStage(
-        ?\Carbon\Carbon $expirationDate,
+        ?Carbon $expirationDate,
         int $configuredPreAlertDays = 15,
         ?int $shelfLifeDays = null,
-        ?\Carbon\Carbon $referenceToday = null
+        ?Carbon $referenceToday = null
     ): ?array {
         if (! $expirationDate) {
             return null;
@@ -321,7 +322,7 @@ class InventoryAlertService
             ->get();
 
         foreach ($legacyCandidates as $row) {
-            $expDate = \Carbon\Carbon::parse($row->expiration_date)->startOfDay();
+            $expDate = Carbon::parse($row->expiration_date)->startOfDay();
             $classified = self::classifyExpirationStage(
                 $expDate,
                 (int) ($row->expiry_alert_days ?? 15),
@@ -399,10 +400,10 @@ class InventoryAlertService
             ->get();
 
         foreach ($batchCandidates as $row) {
-            $expDate = \Carbon\Carbon::parse($row->expiration_date)->startOfDay();
+            $expDate = Carbon::parse($row->expiration_date)->startOfDay();
             $shelfLife = $row->vencimiento_dias !== null ? (int) $row->vencimiento_dias : null;
             if ($shelfLife === null && ! empty($row->manufactured_at)) {
-                $mfgDate = \Carbon\Carbon::parse($row->manufactured_at)->startOfDay();
+                $mfgDate = Carbon::parse($row->manufactured_at)->startOfDay();
                 $span = (int) $mfgDate->diffInDays($expDate, false);
                 if ($span > 0) {
                     $shelfLife = $span;
@@ -471,7 +472,7 @@ class InventoryAlertService
             return false;
         }
 
-        $snoozedUntil = \Carbon\Carbon::parse($snoozedUntilRaw);
+        $snoozedUntil = Carbon::parse($snoozedUntilRaw);
         $lastStage = $lastStageRaw !== null ? (int) $lastStageRaw : $currentStage;
 
         return $snoozedUntil->isFuture() && $currentStage >= $lastStage;

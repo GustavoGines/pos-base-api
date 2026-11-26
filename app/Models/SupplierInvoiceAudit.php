@@ -33,11 +33,11 @@ class SupplierInvoiceAudit extends Model
 
     public function user()
     {
-        return $this->belongsTo(User::class, 'user_id')->withoutGlobalScopes();
+        return $this->belongsTo(User::class, 'user_id')->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function authorizer()
     {
-        return $this->belongsTo(User::class, 'authorized_by_id')->withoutGlobalScopes();
+        return $this->belongsTo(User::class, 'authorized_by_id')->withoutGlobalScope('visible')->withTrashed();
     }
 }

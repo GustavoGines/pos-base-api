@@ -4,10 +4,17 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\BusinessSetting;
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use App\Models\User;
+use App\Services\BatchStockService;
+use App\Services\LicenseSyncService;
+use App\Services\ReportCacheService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class SystemController extends Controller
@@ -22,7 +29,7 @@ class SystemController extends Controller
         }
 
         Artisan::call('migrate', ['--force' => true]);
-        \App\Services\BatchStockService::flushSchemaCache();
+        BatchStockService::flushSchemaCache();
 
         return response()->json(['success' => true, 'output' => Artisan::output()]);
     }
@@ -463,6 +470,7 @@ class SystemController extends Controller
 
             $snapshotPath = null;
             $tablesRestored = 0;
+            $migrationWarning = null;
 
             if ($hasDbDump) {
                 // Generar snapshot previo de seguridad antes de tocar la base de datos
@@ -592,13 +600,28 @@ class SystemController extends Controller
                     }
                 }
 
-                // Aplicar automáticamente cualquier migración posterior al backup restaurado (ej. backup v1.8.5 en código v2.2+)
+                // Aplicar automáticamente cualquier migración posterior al backup restaurado (ej. backup v1.4.4 / v1.8.5 en código v2.2.1+)
                 try {
-                    \Illuminate\Support\Facades\Artisan::call('migrate', ['--force' => true]);
+                    $migrateExitCode = Artisan::call('migrate', ['--force' => true]);
+                    if ($migrateExitCode !== 0) {
+                        $artisanOut = trim(Artisan::output());
+                        $migrationWarning = 'Las migraciones posteriores al respaldo retornaron código '.$migrateExitCode
+                            .($artisanOut !== '' ? " ({$artisanOut})" : '.');
+                        Log::error('SystemController::restoreBackup: migrate retornó código de error.', [
+                            'exit_code' => $migrateExitCode,
+                            'output' => $artisanOut,
+                        ]);
+                    }
                 } catch (\Throwable $migrateEx) {
+                    Log::error(
+                        'SystemController::restoreBackup: falló Artisan::call(migrate) post-restore: '.$migrateEx->getMessage(),
+                        ['exception' => $migrateEx]
+                    );
                     report($migrateEx);
+                    $migrationWarning = 'Los datos del respaldo se importaron, pero falló la actualización automática de estructura de base de datos: '.$migrateEx->getMessage();
                 } finally {
-                    \App\Services\BatchStockService::flushSchemaCache();
+                    BatchStockService::flushSchemaCache();
+                    SchemaSafeSoftDeletes::flushSchemaCache();
                 }
 
                 // Restaurar licencia local si existía (eliminando claves cuyo valor previo era null y limpiando legado license_plan)
@@ -616,7 +639,7 @@ class SystemController extends Controller
                 // B-03: Impedir que un backup generado en modo demo deje atrapado a un comercio real pago
                 // o a una base con comprobantes fiscales autorizados (bloqueo cruzado ARCA + hasFiscalBlock).
                 $effectiveIsTrial = (BusinessSetting::where('key', 'license_is_trial')->value('value') ?? '0') === '1';
-                $hasAuthorizedFiscalData = \Illuminate\Support\Facades\Schema::hasTable('electronic_invoices')
+                $hasAuthorizedFiscalData = Schema::hasTable('electronic_invoices')
                     && DB::table('electronic_invoices')->whereNotNull('cae')->where('cae', '!=', '')->exists();
 
                 if (! $effectiveIsTrial || $hasAuthorizedFiscalData) {
@@ -636,8 +659,8 @@ class SystemController extends Controller
                     ['key' => 'license_clock_anchor_shift_id'],
                     ['value' => (string) ((int) DB::table('cash_shifts')->max('id'))]
                 );
-                \Illuminate\Support\Facades\Cache::forget(\App\Services\LicenseSyncService::DB_ACTIVITY_CACHE_KEY);
-                \App\Services\ReportCacheService::flush();
+                Cache::forget(LicenseSyncService::DB_ACTIVITY_CACHE_KEY);
+                ReportCacheService::flush();
 
                 // Preservar el session_token del usuario actual para no desconectar su sesión activa
                 if ($currentUserId !== null && ! empty($currentSessionToken)) {
@@ -702,8 +725,14 @@ class SystemController extends Controller
             $zip->close();
             @unlink($zipPath);
 
+            $finalMessage = $migrationWarning !== null
+                ? 'Copia de seguridad importada con advertencia: '.$migrationWarning
+                : 'Copia de seguridad restaurada exitosamente.';
+
             return response()->json([
-                'message' => 'Copia de seguridad restaurada exitosamente.',
+                'message' => $finalMessage,
+                'migrations_applied' => $migrationWarning === null,
+                'migration_warning' => $migrationWarning,
                 'backup_info' => $backupInfo,
                 'tables_restored' => $tablesRestored,
                 'images_restored' => $imagesRestored,

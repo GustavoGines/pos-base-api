@@ -13,10 +13,38 @@ if "%BACKEND_DIR:~-1%"=="\" set "BACKEND_DIR=%BACKEND_DIR:~0,-1%"
 :: Resolver la ruta canonica de Laragon (3 niveles arriba de pos-backend) sin "..\.."
 for %%I in ("%BACKEND_DIR%\..\..\..") do set "LARAGON_ROOT=%%~fI"
 
-set "PHP_EXE=%LARAGON_ROOT%\bin\php\php-8.3.30-Win32-vs16-x64\php-win.exe"
-if not exist "%PHP_EXE%" (
+:: Detectar version activa de PHP desde laragon.ini -> bin\php\php-* -> php.exe
+set "CUR_SEC="
+set "INI_PHP_VER="
+if exist "%LARAGON_ROOT%\usr\laragon.ini" (
+    for /f "usebackq tokens=1,* delims==" %%A in ("%LARAGON_ROOT%\usr\laragon.ini") do (
+        set "LINE_A=%%A"
+        set "LINE_A=!LINE_A: =!"
+        if "!LINE_A:~0,1!"=="[" (
+            set "CUR_SEC=!LINE_A!"
+        ) else if /i "!LINE_A!"=="Version" (
+            set "VAL_B=%%B"
+            for /f "tokens=* delims= " %%V in ("!VAL_B!") do set "VAL_B=%%V"
+            if /i "!CUR_SEC!"=="[php]" set "INI_PHP_VER=!VAL_B!"
+        )
+    )
+)
+
+set "PHP_EXE="
+if defined INI_PHP_VER (
+    if exist "%LARAGON_ROOT%\bin\php\!INI_PHP_VER!\php-win.exe" (
+        set "PHP_EXE=%LARAGON_ROOT%\bin\php\!INI_PHP_VER!\php-win.exe"
+    ) else if exist "%LARAGON_ROOT%\bin\php\!INI_PHP_VER!\php.exe" (
+        set "PHP_EXE=%LARAGON_ROOT%\bin\php\!INI_PHP_VER!\php.exe"
+    )
+)
+if not defined PHP_EXE (
     for /d %%D in ("%LARAGON_ROOT%\bin\php\php-*") do (
-        if exist "%%~fD\php-win.exe" set "PHP_EXE=%%~fD\php-win.exe"
+        if exist "%%~fD\php-win.exe" (
+            set "PHP_EXE=%%~fD\php-win.exe"
+        ) else if exist "%%~fD\php.exe" (
+            set "PHP_EXE=%%~fD\php.exe"
+        )
     )
 )
 

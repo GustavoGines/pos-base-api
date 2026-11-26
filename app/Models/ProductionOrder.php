@@ -58,11 +58,11 @@ class ProductionOrder extends Model
 
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class)->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function authorizedByAdmin(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'authorized_by_admin_id');
+        return $this->belongsTo(User::class, 'authorized_by_admin_id')->withoutGlobalScope('visible')->withTrashed();
     }
 }

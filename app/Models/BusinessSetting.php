@@ -345,6 +345,100 @@ class BusinessSetting extends Model
     }
 
     /**
+     * Indica si la licencia activa corresponde explícitamente a un Plan Básico.
+     */
+    public static function isExplicitBasicPlan(): bool
+    {
+        $appPlan = strtolower(trim((string) (static::where('key', 'app_plan')->value('value') ?? '')));
+
+        return in_array($appPlan, ['basic', 'basico'], true);
+    }
+
+    /**
+     * Indica si la licencia activa corresponde a un Plan Premium / Pro.
+     */
+    public static function isPremiumPlan(): bool
+    {
+        $appPlan = strtolower(trim((string) (static::where('key', 'app_plan')->value('value') ?? '')));
+
+        return in_array($appPlan, ['pro', 'premium'], true);
+    }
+
+    /**
+     * Devuelve la lista normalizada de verticales contratados en la licencia ([principal, ...secundarios]).
+     *
+     * @return array<int, string>
+     */
+    public static function getLicensedVerticals(): array
+    {
+        $primary = strtolower(trim((string) (
+            static::where('key', 'license_business_type')->value('value')
+            ?? static::where('key', 'business_type')->value('value')
+            ?? 'retail'
+        )));
+        if (! in_array($primary, Rubro::VALID_VERTICAL_TYPES, true)) {
+            $primary = 'retail';
+        }
+
+        $secondaries = array_values(array_filter(
+            static::getSecondaryBusinessTypes(),
+            fn (string $t) => in_array($t, Rubro::VALID_VERTICAL_TYPES, true) && $t !== $primary
+        ));
+
+        return array_values(array_unique(array_merge([$primary], $secondaries)));
+    }
+
+    /**
+     * Evalúa si un feature modular está habilitado en la licencia local activa,
+     * manteniendo paridad exacta con el middleware CheckFeatureAccess.
+     */
+    public static function isFeatureEnabled(string $feature): bool
+    {
+        $appPlan = strtolower(trim((string) (static::where('key', 'app_plan')->value('value') ?? '')));
+        if ($appPlan === 'blocked') {
+            return false;
+        }
+
+        $rawDict = static::where('key', 'license_features_dict')->value('value');
+        $features = [];
+        if (is_string($rawDict) && trim($rawDict) !== '') {
+            $decoded = json_decode($rawDict, true);
+            if (is_array($decoded)) {
+                $features = $decoded;
+            }
+        }
+
+        if (isset($features[$feature]) && ($features[$feature] === true || $features[$feature] === 1)) {
+            return true;
+        }
+
+        if (array_key_exists($feature, $features) && ($features[$feature] === false || $features[$feature] === 0)) {
+            return false;
+        }
+
+        if (in_array($appPlan, ['pro', 'premium'], true)) {
+            $premiumIncluded = [
+                'current_accounts',
+                'multi_caja',
+                'predictive_alerts',
+                'checks',
+                'suppliers',
+                'expenses',
+                'multi_rubro',
+                'ecommerce_sync',
+                'quotes',
+                'multiple_prices',
+                'advanced_reports',
+            ];
+            if (in_array($feature, $premiumIncluded, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Indica si el control por lotes/vencimientos está habilitado globalmente
      * por licencia activa (o por perfil nativo si aún no hay diccionario sembrado).
      */
@@ -378,7 +472,7 @@ class BusinessSetting extends Model
      * aislando los rubros no perecederos en comercios Polirrubro mixtos y desactivando
      * bloqueos legados cuando la licencia (ej. Ferretería pura) no incluye lotes.
      */
-    public static function canUseBatchExpirationForProduct(\App\Models\Product $product): bool
+    public static function canUseBatchExpirationForProduct(Product $product): bool
     {
         if (! static::isBatchExpirationEnabledGlobally()) {
             return false;

@@ -6,6 +6,7 @@ use App\Exceptions\LicenseSignatureException;
 use App\Models\BusinessSetting;
 use App\Models\Rubro;
 use Carbon\Carbon;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -16,10 +17,15 @@ use Illuminate\Support\Str;
 class LicenseSyncService
 {
     public const BLOCK_REASON_TRIAL_EXPIRED = 'trial_expired';
+
     public const BLOCK_REASON_SUBSCRIPTION_EXPIRED = 'subscription_expired';
+
     public const BLOCK_REASON_SUSPENDED = 'suspended';
+
     public const BLOCK_REASON_OFFLINE_GRACE = 'offline_grace_expired';
+
     public const BLOCK_REASON_CLOCK_TAMPERED = 'clock_tampered';
+
     public const DB_ACTIVITY_CACHE_KEY = 'pos_lic_db_hwm';
 
     private function getSetting(string $key, $default = null)
@@ -266,6 +272,7 @@ class LicenseSyncService
             $this->setSetting('license_api_key', $licenseKey);
         }
 
+        $prevIsTrial = (string) ($this->getSetting('license_is_trial', '0') ?? '0');
         $this->setSetting('app_plan', $plan);
         $this->setSetting('license_plan_mode', $planMode);
         $this->setSetting('license_is_lifetime', $isLifetime);
@@ -273,8 +280,11 @@ class LicenseSyncService
             ? '0'
             : (array_key_exists('is_trial', $data)
                 ? (($data['is_trial'] === true || $data['is_trial'] === 1 || $data['is_trial'] === '1') ? '1' : '0')
-                : ((string) ($this->getSetting('license_is_trial', '0') ?? '0')));
+                : $prevIsTrial);
         $this->setSetting('license_is_trial', $isTrial);
+        if ($prevIsTrial !== '1' && $isTrial === '1' && ! BusinessSetting::isDemoModeActive()) {
+            $this->setSetting('demo_onboarding_dismissed', '0');
+        }
         BusinessSetting::where('key', 'license_block_reason')->delete();
         $allowOta = array_key_exists('allow_ota_updates', $data)
             ? ($data['allow_ota_updates'] ? '1' : '0')
@@ -325,6 +335,7 @@ class LicenseSyncService
         $enabledAddons = array_values(array_keys(array_filter($features, fn ($v) => (bool) $v)));
         $this->setSetting('license_allowed_addons', json_encode($enabledAddons));
         BusinessSetting::whereIn('key', ['license_addons', 'license_plan'])->delete();
+        ReportCacheService::flush();
 
         return $plan;
     }
@@ -622,7 +633,7 @@ class LicenseSyncService
             if (! $lock->block(15)) {
                 throw new \Exception('Sincronización de licencia en curso. Reintente en unos segundos.');
             }
-        } catch (\Illuminate\Contracts\Cache\LockTimeoutException) {
+        } catch (LockTimeoutException) {
             throw new \Exception('Sincronización de licencia en curso. Reintente en unos segundos.');
         }
 

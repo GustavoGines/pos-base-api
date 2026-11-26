@@ -9,6 +9,7 @@ use App\Models\CashRegister;
 use App\Models\CashShift;
 use App\Models\PaymentMethod;
 use App\Models\Product;
+use App\Models\Sale;
 use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\User;
@@ -142,7 +143,7 @@ class Fase1CommercialEnhancementsTest extends TestCase
             'unit_cost_price' => 2000.00,
         ]);
 
-        \App\Models\BusinessSetting::updateOrCreate(
+        BusinessSetting::updateOrCreate(
             ['key' => 'license_features_dict'],
             ['value' => json_encode(['logistics' => true])]
         );
@@ -347,7 +348,7 @@ class Fase1CommercialEnhancementsTest extends TestCase
         ]);
 
         // Verificar que la vista de PDF A4 contiene la descripción personalizada
-        $saleModel = \App\Models\Sale::with('items.product', 'user', 'cashier', 'customer', 'payments.paymentMethod')->findOrFail($saleId);
+        $saleModel = Sale::with('items.product', 'user', 'cashier', 'customer', 'payments.paymentMethod')->findOrFail($saleId);
         $renderedHtml = view('pdf.ticket_a4', [
             'sale' => $saleModel,
             'settings' => [],
@@ -684,7 +685,7 @@ class Fase1CommercialEnhancementsTest extends TestCase
             ]);
         $fiscalResp->assertCreated();
         $fiscalSaleId = $fiscalResp->json('sale.id');
-        \App\Models\Sale::where('id', $fiscalSaleId)->update(['invoice_status' => 'invoiced']);
+        Sale::where('id', $fiscalSaleId)->update(['invoice_status' => 'invoiced']);
 
         $today = now()->format('Y-m-d');
 

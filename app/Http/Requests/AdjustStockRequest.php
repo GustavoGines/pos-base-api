@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Services\BatchStockService;
 use Illuminate\Foundation\Http\FormRequest;
 
 class AdjustStockRequest extends FormRequest
@@ -27,7 +28,7 @@ class AdjustStockRequest extends FormRequest
             'notes' => 'nullable|string|max:500',
             'min_stock' => 'nullable|numeric|min:0',
             'user_id' => 'nullable|exists:users,id',
-            'batch_id' => \App\Services\BatchStockService::hasLotTrackingSchema()
+            'batch_id' => BatchStockService::hasLotTrackingSchema()
                 ? 'nullable|integer|exists:product_batches,id'
                 : 'nullable|integer',
             'batch_code' => 'nullable|string|max:64',

@@ -24,7 +24,7 @@ class SupplierInvoiceController extends Controller
     private function invoiceProductSelectColumns(): string
     {
         $cols = 'id,name,internal_code,barcode,unit_type,is_sold_by_weight,selling_price,cost_price,supplier_id,stock,min_stock';
-        if (\App\Services\BatchStockService::hasLotTrackingSchema()) {
+        if (BatchStockService::hasLotTrackingSchema()) {
             $cols .= ',track_batches,vencimiento_dias';
         }
         if (Product::hasExtendedCatalogColumns()) {
