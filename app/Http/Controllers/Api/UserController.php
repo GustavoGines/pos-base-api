@@ -72,7 +72,7 @@ class UserController extends Controller
         ];
 
         if (SchemaSafeSoftDeletes::usersHasPinLookup()) {
-            $payload['pin_lookup'] = User::computePinLookup($validated['pin']);
+            $payload['pin_lookup'] = User::syncPinLookupForMatchingUsers($validated['pin']);
         }
 
         $user = User::create($payload);
@@ -135,7 +135,7 @@ class UserController extends Controller
 
             $data['pin'] = Hash::make($validated['pin']);
             if (SchemaSafeSoftDeletes::usersHasPinLookup()) {
-                $data['pin_lookup'] = User::computePinLookup($validated['pin']);
+                $data['pin_lookup'] = User::syncPinLookupForMatchingUsers($validated['pin']);
             }
         }
 

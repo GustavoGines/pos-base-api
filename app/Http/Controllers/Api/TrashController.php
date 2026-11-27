@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\TrashService;
 use DomainException;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -79,6 +80,8 @@ class TrashController extends Controller
             return response()->json([
                 'message' => $e->getMessage(),
             ], 422);
+        } catch (QueryException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             return response()->json([
                 'message' => 'Error al intentar destruir el elemento.',

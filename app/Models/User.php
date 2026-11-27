@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Hash;
 
 class User extends Authenticatable
 {
@@ -60,6 +61,38 @@ class User extends Authenticatable
     public static function computePinLookup(string $plainPin): string
     {
         return hash_hmac('sha256', trim($plainPin), (string) config('app.key', 'caja4u-pos'));
+    }
+
+    /**
+     * Calcula el `pin_lookup` vigente y sincroniza silenciosamente a todo usuario
+     * (activo, de sistema o en Papelera) cuyo hash bcrypt coincida pero tenga `pin_lookup`
+     * nulo o firmado con un `APP_KEY` anterior.
+     */
+    public static function syncPinLookupForMatchingUsers(string $plainPin): string
+    {
+        $cleanPin = trim($plainPin);
+        $lookup = self::computePinLookup($cleanPin);
+
+        if (! SchemaSafeSoftDeletes::usersHasPinLookup()) {
+            return $lookup;
+        }
+
+        $candidates = self::withoutGlobalScope('visible')
+            ->withTrashed()
+            ->whereNotNull('pin')
+            ->where(function (Builder $query) use ($lookup) {
+                $query->whereNull('pin_lookup')
+                    ->orWhere('pin_lookup', '!=', $lookup);
+            })
+            ->get();
+
+        foreach ($candidates as $candidate) {
+            if (Hash::check($cleanPin, (string) $candidate->pin)) {
+                $candidate->forceFill(['pin_lookup' => $lookup])->saveQuietly();
+            }
+        }
+
+        return $lookup;
     }
 
     /**

@@ -618,7 +618,9 @@ class TrashService
                     'id' => $id,
                     'model' => $modelType,
                     'title' => $this->describeItemTitle($modelType, $existing),
-                    'reason' => 'No se pudo restaurar el registro: '.$e->getMessage(),
+                    'reason' => $e instanceof QueryException
+                        ? 'No se pudo restaurar el registro por un error interno de base de datos.'
+                        : 'No se pudo restaurar el registro: '.$e->getMessage(),
                 ];
             }
         }
@@ -737,7 +739,9 @@ class TrashService
                     'id' => $id,
                     'model' => $modelType,
                     'title' => $this->describeItemTitle($modelType, $existing),
-                    'reason' => 'No se pudo destruir el registro: '.$e->getMessage(),
+                    'reason' => $e instanceof QueryException
+                        ? 'No se pudo destruir el registro por un error interno de base de datos.'
+                        : 'No se pudo destruir el registro: '.$e->getMessage(),
                 ];
             }
         }
@@ -853,6 +857,9 @@ class TrashService
         }
         if (Schema::hasTable('ecommerce_product_mappings') && DB::table('ecommerce_product_mappings')->where('product_id', $id)->exists()) {
             return 'Tiene vinculaciones activas con tiendas E-commerce.';
+        }
+        if (Schema::hasTable('bulk_price_history_items') && DB::table('bulk_price_history_items')->where('product_id', $id)->exists()) {
+            return 'Posee historial de actualizaciones masivas de precios.';
         }
 
         return null;
@@ -1302,12 +1309,14 @@ class TrashService
         }
 
         if (BusinessSetting::isExplicitBasicPlan()) {
-            $vertical = strtolower(trim((string) ($rubro->vertical_type ?? Rubro::inferVerticalTypeFromName($rubro->name) ?? '')));
-            $licensed = BusinessSetting::getLicensedVerticals();
-            if ($vertical === '' || ! in_array($vertical, $licensed, true)) {
-                throw new DomainException(
-                    'No se puede restaurar este rubro porque su perfil operativo no está incluido en los rubros contratados de su Plan Básico.'
-                );
+            $explicitVertical = strtolower(trim((string) ($rubro->vertical_type ?? '')));
+            if ($explicitVertical !== '') {
+                $licensed = BusinessSetting::getLicensedVerticals();
+                if (! in_array($explicitVertical, $licensed, true)) {
+                    throw new DomainException(
+                        'No se puede restaurar este rubro porque su perfil operativo no está incluido en los rubros contratados de su Plan Básico.'
+                    );
+                }
             }
         }
     }

@@ -26,6 +26,7 @@ use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\SupplierInvoice;
 use App\Models\User;
+use Database\Seeders\UserSeeder;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -830,5 +831,138 @@ class TrashTest extends TestCase
         } finally {
             @unlink($legacyZipPath);
         }
+    }
+
+    public function test_tr16_user_restore_blocks_pin_collision_for_legacy_null_pin_lookup_and_app_key_rotation()
+    {
+        $this->actingAsAdmin($this->admin);
+
+        // 1. UserSeeder puebla `pin_lookup` y también rellena registros existentes con `pin_lookup` nulo
+        (new UserSeeder)->run();
+        $seededMobileAdmin = User::where('email', 'adminmovil@pos.com')->firstOrFail();
+        $this->assertSame(User::computePinLookup('5678'), $seededMobileAdmin->pin_lookup);
+
+        // Simular estado legado pre-v2.2.1 (`pin_lookup = NULL`) y enviar a Papelera sin haber iniciado sesión
+        DB::table('users')->where('id', $seededMobileAdmin->id)->update(['pin_lookup' => null]);
+        $this->assertNull($seededMobileAdmin->fresh()->pin_lookup);
+
+        $this->deleteJson("/api/users/{$seededMobileAdmin->id}")->assertStatus(200);
+        $this->assertSoftDeleted('users', ['id' => $seededMobileAdmin->id]);
+
+        // Crear un cajero nuevo con el mismo PIN 5678 sincroniza `pin_lookup` en el usuario archivado
+        $cashierRes = $this->postJson('/api/users', [
+            'name' => 'Cajero Reuso Pin Legado',
+            'role' => 'cashier',
+            'pin' => '5678',
+            'permissions' => [],
+        ])->assertStatus(201);
+
+        $this->assertSame(
+            User::computePinLookup('5678'),
+            User::withTrashed()->findOrFail($seededMobileAdmin->id)->pin_lookup
+        );
+
+        // Intentar restaurar al ex-admin se bloquea con 422 (evitando escalación de privilegios en verifyPin)
+        $this->postJson("/api/trash/users/{$seededMobileAdmin->id}/restore")->assertStatus(422);
+        $this->assertSoftDeleted('users', ['id' => $seededMobileAdmin->id]);
+
+        $loginRes = $this->postJson('/api/auth/verify-pin', ['pin' => '5678'])->assertStatus(200)->json();
+        $this->assertSame($cashierRes->json('id'), $loginRes['user']['id']);
+        $this->assertSame('cashier', $loginRes['user']['role']);
+
+        // 2. Rotación de `APP_KEY` tras restaurar backup en otra PC (`pin_lookup` firmado con clave previa)
+        $staleLookup = hash_hmac('sha256', '7777', 'base64:OLD_PC_APP_KEY_DIFFERENT_FROM_CURRENT_KEY=');
+        $this->assertNotSame($staleLookup, User::computePinLookup('7777'));
+
+        $trashedOldKeyAdmin = User::factory()->create([
+            'name' => 'Admin Backup Otra PC',
+            'email' => 'old.pc.admin@pos.internal',
+            'role' => 'admin',
+            'pin' => Hash::make('7777'),
+            'pin_lookup' => $staleLookup,
+        ]);
+        $trashedOldKeyAdmin->delete();
+
+        $this->actingAsAdmin($this->admin)->postJson('/api/users', [
+            'name' => 'Cajero Nueva PC',
+            'role' => 'cashier',
+            'pin' => '7777',
+            'permissions' => [],
+        ])->assertStatus(201);
+
+        $this->assertSame(
+            User::computePinLookup('7777'),
+            User::withTrashed()->findOrFail($trashedOldKeyAdmin->id)->pin_lookup
+        );
+
+        $this->postJson("/api/trash/users/{$trashedOldKeyAdmin->id}/restore")->assertStatus(422);
+        $this->assertSoftDeleted('users', ['id' => $trashedOldKeyAdmin->id]);
+    }
+
+    public function test_tr17_basic_mixed_plan_restores_null_vertical_rubro_and_guards_bulk_price_history_items()
+    {
+        $this->actingAsAdmin($this->admin);
+
+        // Plan Básico Mixto (retail + hardware_store): permite crear y restaurar rubros con perfil automático (`vertical_type = null`)
+        BusinessSetting::updateOrCreate(['key' => 'app_plan'], ['value' => 'basic']);
+        BusinessSetting::updateOrCreate(['key' => 'license_business_type'], ['value' => 'retail']);
+        BusinessSetting::updateOrCreate(['key' => 'license_secondary_business_types'], ['value' => json_encode(['hardware_store'])]);
+        BusinessSetting::updateOrCreate(['key' => 'license_features_dict'], ['value' => json_encode(['multi_rubro' => true])]);
+
+        $autoRubro1 = $this->postJson('/api/catalog/rubros', [
+            'name' => 'Regalería General',
+            'vertical_type' => null,
+        ])->assertStatus(201)->json();
+
+        $autoRubro2 = $this->postJson('/api/catalog/rubros', [
+            'name' => 'Artículos Varios',
+            'vertical_type' => null,
+        ])->assertStatus(201)->json();
+
+        $this->deleteJson('/api/catalog/rubros/'.$autoRubro1['id'])->assertStatus(200);
+        $this->deleteJson('/api/catalog/rubros/'.$autoRubro2['id'])->assertStatus(200);
+
+        $this->postJson('/api/trash/rubros/'.$autoRubro1['id'].'/restore')->assertStatus(200);
+        $this->postJson('/api/trash/rubros/'.$autoRubro2['id'].'/restore')->assertStatus(200);
+        $this->assertNotSoftDeleted('rubros', ['id' => $autoRubro1['id']]);
+        $this->assertNotSoftDeleted('rubros', ['id' => $autoRubro2['id']]);
+
+        // Mientras que un rubro explícito no contratado ('butcher') sigue bloqueado con 422
+        $unlicensedRubro = Rubro::create([
+            'name' => 'Carnes Especiales',
+            'vertical_type' => 'butcher',
+            'is_system' => false,
+        ]);
+        $unlicensedRubro->delete();
+        $this->postJson("/api/trash/rubros/{$unlicensedRubro->id}/restore")->assertStatus(422);
+
+        // Guardia M-02: producto sin ventas ni Kardex pero con `bulk_price_history_items` no se destruye en cascada
+        $prodWithPriceHistory = Product::create([
+            'name' => 'Prod Historial Masivo',
+            'internal_code' => 'BPH01',
+            'cost_price' => 50,
+            'selling_price' => 100,
+        ]);
+        $history = BulkPriceHistory::create([
+            'user_id' => $this->admin->id,
+            'percentage' => 15,
+            'rounding_rule' => 'none',
+            'target_field' => 'selling_price',
+            'filters' => [],
+            'affected_count' => 1,
+        ]);
+        $historyItem = BulkPriceHistoryItem::create([
+            'bulk_price_history_id' => $history->id,
+            'product_id' => $prodWithPriceHistory->id,
+            'old_cost_price' => 50,
+            'new_cost_price' => 50,
+            'old_selling_price' => 100,
+            'new_selling_price' => 115,
+        ]);
+
+        $prodWithPriceHistory->delete();
+        $this->deleteJson("/api/trash/products/{$prodWithPriceHistory->id}/force")->assertStatus(422);
+        $this->assertSoftDeleted('products', ['id' => $prodWithPriceHistory->id]);
+        $this->assertDatabaseHas('bulk_price_history_items', ['id' => $historyItem->id]);
     }
 }

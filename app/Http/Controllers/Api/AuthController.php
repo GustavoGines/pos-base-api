@@ -43,8 +43,8 @@ class AuthController extends Controller
         // Generar token único de sesión (64 chars hex = 256 bits de entropía)
         $token = Str::random(64);
         $updates = ['session_token' => $token];
-        if (SchemaSafeSoftDeletes::usersHasPinLookup() && empty($user->pin_lookup)) {
-            $updates['pin_lookup'] = User::computePinLookup($pin);
+        if (SchemaSafeSoftDeletes::usersHasPinLookup()) {
+            $updates['pin_lookup'] = User::syncPinLookupForMatchingUsers($pin);
         }
 
         // Guardar en BD: sobrescribe la sesión anterior -> Single Active Session
@@ -117,8 +117,8 @@ class AuthController extends Controller
             ], 401);
         }
 
-        if (SchemaSafeSoftDeletes::usersHasPinLookup() && empty($admin->pin_lookup)) {
-            $admin->forceFill(['pin_lookup' => User::computePinLookup($pin)])->saveQuietly();
+        if (SchemaSafeSoftDeletes::usersHasPinLookup()) {
+            $admin->pin_lookup = User::syncPinLookupForMatchingUsers($pin);
         }
 
         RateLimiter::clear($throttleKey);
