@@ -2,6 +2,10 @@
 Todos los cambios notables del servidor base están documentados aquí.
 
 
+## [2.2.2] - 2026-11-30
+### Sincronización Garantizada de Servidor Local y Auto-Arranque Único
+- **Puente OTA `v1.8.5 -> v2.2.2` Blindado:** Sincronización garantizada de Fase 2 (Servidor, migraciones y paquete completo `vendor/`) al actualizar desde instalaciones previas, más arranque único de Laragon (`HKLM Run` 64-bit) limpiando accesos legados duplicados en `Startup` y preservando intactas las versiones de PHP (`php-8.3.x` / `nts`) y MySQL del comercio.
+
 ## [2.2.1] - 2026-11-26
 ### Salto Integral a Caja4U v2.2.1 (Facturación ARCA, Finanzas, Lotes y Omnicanalidad)
 - **Facturación Electrónica ARCA / AFIP y Gestión Impositiva:** Emisión directa de Facturas y Notas de Crédito A, B y C con código QR oficial, generador guiado de CSR, Libro IVA Ventas y Compras, Posición Mensual de IVA, percepciones IIBB y alta ágil de clientes Consumidor Final sin DNI obligatorio (`DocTipo 99` automático bajo tope).
