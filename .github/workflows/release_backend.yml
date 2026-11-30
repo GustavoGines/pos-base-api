@@ -71,9 +71,10 @@ jobs:
               "component" => "backend",
               "scope" => "full",
               "channel" => "beta",
+              "vendor_hash" => $argv[3],
               "files" => $files,
             ], JSON_UNESCAPED_SLASHES));
-          ' "$FULL_ZIP" "${{ github.ref_name }}"
+          ' "$FULL_ZIP" "${{ github.ref_name }}" "$VENDOR_HASH"
           zip -u "$FULL_ZIP" ota_manifest.json
           rm -f ota_manifest.json
 
@@ -115,9 +116,10 @@ jobs:
               "component" => "backend",
               "scope" => "app",
               "channel" => "beta",
+              "vendor_hash" => $argv[3],
               "files" => $files,
             ], JSON_UNESCAPED_SLASHES));
-          ' "$APP_ZIP" "${{ github.ref_name }}"
+          ' "$APP_ZIP" "${{ github.ref_name }}" "$VENDOR_HASH"
           zip -u "$APP_ZIP" ota_manifest.json
           rm -f ota_manifest.json
 

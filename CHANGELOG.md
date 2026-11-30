@@ -2,6 +2,10 @@
 Todos los cambios notables del servidor base están documentados aquí.
 
 
+## [2.2.7] - 2026-11-30
+### Arquitectura OTA Integral `v2.2.7` y Blindaje CLI de Caché
+- **Sincronización Integral con `BackendOtaInstallerService` (`v2.2.7`):** Alineación de release `v2.2.7` con el nuevo motor interno de actualización del Servidor Local, manteniendo invalidación atómica de `bootstrap/cache` en CLI `artisan` y `public/index.php`, respaldo automático de BD y reactivación garantizada de servicios en segundo plano.
+
 ## [2.2.6] - 2026-11-30
 ### Blindaje de Caché CLI en `artisan` para Actualizaciones OTA (`v1.8.5 -> v2.2.6`)
 - **Invalidación Automática de `packages.php` y `services.php` en CLI (`artisan`):** Paridad exacta con `public/index.php` mediante sello `ota_cache_stamp.txt` y `flock` antes de instanciar Laravel, garantizando que `artisan migrate --force`, `package:discover` y las tareas programadas limpien proveedores obsoletos heredados de instalaciones previas sin errores de clases inexistentes.
