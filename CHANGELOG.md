@@ -2,6 +2,10 @@
 Todos los cambios notables del servidor base están documentados aquí.
 
 
+## [2.2.4] - 2026-11-30
+### Puente OTA Integral `v1.8.5 -> v2.2.4` con Trazabilidad de Canal en Manifiesto
+- **Sincronización Integral de Servidor Local (`v2.2.4`):** Inclusión de metadato `channel` en `ota_manifest.json` (`full` y `app`) para trazabilidad exacta entre fases OTA, manteniendo respaldo automático previo a migraciones, saneamiento idempotente de `.env` y reactivación garantizada de `SistemaPOS_Reverb`, `SistemaPOS_Queue` y `SistemaPOS_Schedule`.
+
 ## [2.2.3] - 2026-11-30
 ### Auto-Continuación Integral Manos Libres del Servidor Local (OTA Bridge)
 - **Sincronización Automática Fase 2 (`v1.8.5 -> v2.2.3`):** Continuación manos libres sin clic manual al relanzar la aplicación tras actualizar el Frontend, con tolerancia a respuestas transitorias `HTTP 500` de caché en instalaciones previas, paquete completo `vendor/`, migraciones automáticas y reactivación blindada de servicios en segundo plano.

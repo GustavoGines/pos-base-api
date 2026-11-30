@@ -70,6 +70,7 @@ jobs:
               "version" => ltrim($argv[2], "vV"),
               "component" => "backend",
               "scope" => "full",
+              "channel" => "beta",
               "files" => $files,
             ], JSON_UNESCAPED_SLASHES));
           ' "$FULL_ZIP" "${{ github.ref_name }}"
@@ -113,6 +114,7 @@ jobs:
               "version" => ltrim($argv[2], "vV"),
               "component" => "backend",
               "scope" => "app",
+              "channel" => "beta",
               "files" => $files,
             ], JSON_UNESCAPED_SLASHES));
           ' "$APP_ZIP" "${{ github.ref_name }}"
