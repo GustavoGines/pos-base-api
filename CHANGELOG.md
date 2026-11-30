@@ -2,6 +2,10 @@
 Todos los cambios notables del servidor base están documentados aquí.
 
 
+## [2.2.3] - 2026-11-30
+### Auto-Continuación Integral Manos Libres del Servidor Local (OTA Bridge)
+- **Sincronización Automática Fase 2 (`v1.8.5 -> v2.2.3`):** Continuación manos libres sin clic manual al relanzar la aplicación tras actualizar el Frontend, con tolerancia a respuestas transitorias `HTTP 500` de caché en instalaciones previas, paquete completo `vendor/`, migraciones automáticas y reactivación blindada de servicios en segundo plano.
+
 ## [2.2.2] - 2026-11-30
 ### Sincronización Garantizada de Servidor Local y Auto-Arranque Único
 - **Puente OTA `v1.8.5 -> v2.2.2` Blindado:** Sincronización garantizada de Fase 2 (Servidor, migraciones y paquete completo `vendor/`) al actualizar desde instalaciones previas, más arranque único de Laragon (`HKLM Run` 64-bit) limpiando accesos legados duplicados en `Startup` y preservando intactas las versiones de PHP (`php-8.3.x` / `nts`) y MySQL del comercio.
