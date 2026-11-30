@@ -2,6 +2,10 @@
 Todos los cambios notables del servidor base están documentados aquí.
 
 
+## [2.2.5] - 2026-11-30
+### Paridad de Versión v2.2.5 para Puente OTA Integral Manos Libres
+- **Sincronización Integral `v1.8.5 -> v2.2.5`:** Alineación de versión con el actualizador de escritorio verificado ante Seguridad de Windows, preservando migraciones automáticas, saneamiento de `.env` y reactivación de `SistemaPOS_Reverb`, `SistemaPOS_Queue` y `SistemaPOS_Schedule`.
+
 ## [2.2.4] - 2026-11-30
 ### Puente OTA Integral `v1.8.5 -> v2.2.4` con Trazabilidad de Canal en Manifiesto
 - **Sincronización Integral de Servidor Local (`v2.2.4`):** Inclusión de metadato `channel` en `ota_manifest.json` (`full` y `app`) para trazabilidad exacta entre fases OTA, manteniendo respaldo automático previo a migraciones, saneamiento idempotente de `.env` y reactivación garantizada de `SistemaPOS_Reverb`, `SistemaPOS_Queue` y `SistemaPOS_Schedule`.
