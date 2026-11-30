@@ -540,6 +540,24 @@ class TrashService
                         DB::table('product_recipe_items')->where('parent_product_id', $pid)->delete();
                     }
                 }
+                if ($modelType === 'supplier_invoices') {
+                    if (SupplierInvoice::hasExternalFreightMovementColumn()
+                        && ! empty($locked->external_freight_cash_movement_id)
+                        && Schema::hasTable('cash_movements')) {
+                        DB::table('cash_movements')
+                            ->where('id', (int) $locked->external_freight_cash_movement_id)
+                            ->whereNotNull('deleted_at')
+                            ->whereNull('cash_shift_id')
+                            ->delete();
+                    }
+                }
+                if ($modelType === 'cash_movements') {
+                    if (SupplierInvoice::hasExternalFreightMovementColumn() && Schema::hasTable('supplier_invoices')) {
+                        DB::table('supplier_invoices')
+                            ->where('external_freight_cash_movement_id', (int) $locked->getKey())
+                            ->update(['external_freight_cash_movement_id' => null]);
+                    }
+                }
                 if ($modelType === 'users') {
                     $uid = (int) $locked->getKey();
                     foreach (array_keys(self::MODEL_LABELS) as $mKey) {
@@ -918,6 +936,21 @@ class TrashService
         if (Schema::hasTable('supplier_invoice_audits') && DB::table('supplier_invoice_audits')->where('supplier_invoice_id', $id)->exists()) {
             return 'Posee bitácora de auditoría contable registrada.';
         }
+        if (SupplierInvoice::hasExternalFreightMovementColumn()
+            && ! empty($item->external_freight_cash_movement_id)
+            && Schema::hasTable('cash_movements')) {
+            $linkedMov = DB::table('cash_movements')
+                ->where('id', (int) $item->external_freight_cash_movement_id)
+                ->first();
+            if ($linkedMov !== null && (
+                $linkedMov->deleted_at === null
+                || $linkedMov->cash_shift_id !== null
+                || $linkedMov->supplier_id !== null
+                || $linkedMov->check_id !== null
+            )) {
+                return 'Posee un movimiento de pago de transporte registrado en Caja.';
+            }
+        }
 
         return null;
     }
@@ -933,6 +966,14 @@ class TrashService
         }
         if (! empty($item->check_id)) {
             return 'Está vinculado a un cheque de terceros.';
+        }
+        if (SupplierInvoice::hasExternalFreightMovementColumn()
+            && Schema::hasTable('supplier_invoices')
+            && DB::table('supplier_invoices')
+                ->where('external_freight_cash_movement_id', $item->getKey())
+                ->whereNull('deleted_at')
+                ->exists()) {
+            return 'Está vinculado al pago de transporte de un comprobante de compra activo.';
         }
 
         return null;

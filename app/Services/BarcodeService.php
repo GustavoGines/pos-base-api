@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use App\Models\Product;
 use Illuminate\Support\Facades\DB;
 
@@ -39,12 +40,46 @@ class BarcodeService
     }
 
     /**
-     * Genera un EAN-13 de uso interno estandarizado.
-     * Formato: Prefijo (20) + Relleno (00000) + PLU (5 dígitos) + Checksum (1 dígito)
+     * Genera un EAN-13 de uso interno estandarizado (13 dígitos estrictamente numéricos).
+     * Formato: Prefijo (20) + Relleno (00000) + PLU numérico (5 dígitos) + Checksum (1 dígito).
+     * Si el código interno contiene letras o guiones (ej. 'HW302', 'SEC-B01'), deriva
+     * un identificador numérico determinístico de 5 dígitos (10000..99998) sin letras,
+     * y ante colisión en `products.barcode` (incluyendo soft-deleted) avanza el offset numérico.
      */
     public function generateInternalEan13(string $plu): string
     {
-        $base = '2000000'.str_pad($plu, 5, '0', STR_PAD_LEFT);
+        $trimmed = trim($plu);
+        if ($trimmed !== '' && ctype_digit($trimmed) && strlen($trimmed) <= 5) {
+            $seedNumber = (int) $trimmed;
+        } elseif ($trimmed !== '' && ctype_digit($trimmed)) {
+            $seedNumber = (int) substr($trimmed, -5);
+        } else {
+            $seedNumber = (abs(crc32(strtoupper($trimmed))) % 89999) + 10000;
+        }
+
+        $firstCandidate = $this->buildEan13FromFiveDigits($seedNumber);
+        if (! $this->barcodeExistsInDatabase($firstCandidate)) {
+            return $firstCandidate;
+        }
+
+        for ($offset = 1; $offset < 100000; $offset++) {
+            $candidateNumber = ($seedNumber + $offset) % 100000;
+            if ($candidateNumber === 0) {
+                continue;
+            }
+            $candidateEan = $this->buildEan13FromFiveDigits($candidateNumber);
+            if (! $this->barcodeExistsInDatabase($candidateEan)) {
+                return $candidateEan;
+            }
+        }
+
+        return $firstCandidate;
+    }
+
+    private function buildEan13FromFiveDigits(int $fiveDigitNum): string
+    {
+        $numericPlu = str_pad((string) ($fiveDigitNum % 100000), 5, '0', STR_PAD_LEFT);
+        $base = '2000000'.$numericPlu;
 
         $sum = 0;
         for ($i = 0; $i < 12; $i++) {
@@ -55,5 +90,18 @@ class BarcodeService
         $checksum = (10 - ($sum % 10)) % 10;
 
         return $base.$checksum;
+    }
+
+    private function barcodeExistsInDatabase(string $barcode): bool
+    {
+        try {
+            if (! SchemaSafeSoftDeletes::hasColumn('products', 'barcode')) {
+                return false;
+            }
+
+            return DB::table('products')->where('barcode', $barcode)->exists();
+        } catch (\Throwable) {
+            return false;
+        }
     }
 }

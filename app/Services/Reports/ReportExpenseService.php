@@ -100,14 +100,16 @@ class ReportExpenseService
             $types[] = 'withdrawal';
         }
 
+        $excludedCategories = $includeSuppliers ? ['refund'] : ['refund', 'freight_capitalized'];
+
         $query = DB::table('cash_movements')
             ->leftJoin('expense_categories', 'cash_movements.expense_category_id', '=', 'expense_categories.id')
             ->leftJoin('cash_shifts', 'cash_movements.cash_shift_id', '=', 'cash_shifts.id')
             ->leftJoin('cash_registers', 'cash_shifts.cash_register_id', '=', 'cash_registers.id')
             ->whereIn('cash_movements.type', $types)
-            ->where(function ($q) {
+            ->where(function ($q) use ($excludedCategories) {
                 $q->whereNull('cash_movements.category')
-                    ->orWhere('cash_movements.category', '!=', 'refund');
+                    ->orWhereNotIn('cash_movements.category', $excludedCategories);
             })
             ->whereNull('cash_movements.deleted_at')
             ->whereBetween('cash_movements.created_at', [
@@ -171,6 +173,7 @@ class ReportExpenseService
                 DB::raw("
                 CASE 
                     WHEN cash_movements.type = 'supplier_payment' THEN 'Pago a Proveedor'
+                    WHEN cash_movements.category = 'freight_capitalized' THEN 'Flete / Transporte (Mercadería)'
                     WHEN cash_movements.type = 'withdrawal' THEN
                         CASE
                             WHEN cash_movements.category IS NULL OR TRIM(cash_movements.category) = '' OR cash_movements.category = 'Retiro'

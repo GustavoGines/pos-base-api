@@ -399,7 +399,7 @@ class HardwareCalculatorDemoSeeder extends Seeder
         foreach ($items as $row) {
             $existing = Product::where('internal_code', $row['internal_code'])->first();
             $barcode = $existing?->barcode;
-            if (empty($barcode) && empty($row['is_sold_by_weight'])) {
+            if ((empty($barcode) || ! preg_match('/^\d{8,14}$/', (string) $barcode)) && empty($row['is_sold_by_weight'])) {
                 $barcode = $barcodeService->generateInternalEan13($row['internal_code']);
             }
 
@@ -412,8 +412,8 @@ class HardwareCalculatorDemoSeeder extends Seeder
                     'brand_id' => $row['brand_id'],
                     'cost_price' => $row['cost_price'],
                     'selling_price' => $row['selling_price'],
-                    'price_wholesale' => round($row['selling_price'] * 0.88, 2),
-                    'price_card' => round($row['selling_price'] * 1.15, 2),
+                    'price_wholesale' => null,
+                    'price_card' => null,
                     'iva_rate' => 21.00,
                     'stock' => $row['stock'],
                     'min_stock' => $row['min_stock'],

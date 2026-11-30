@@ -17,6 +17,10 @@ class SupplierInvoice extends Model
         'amount',
         'tax_amount',
         'freight_amount',
+        'prorate_freight',
+        'freight_proration_mode',
+        'external_freight_amount',
+        'external_freight_cash_movement_id',
         'discount_amount',
         'invoice_number',
         'description',
@@ -53,6 +57,9 @@ class SupplierInvoice extends Model
         'amount' => 'float',
         'tax_amount' => 'float',
         'freight_amount' => 'float',
+        'prorate_freight' => 'boolean',
+        'external_freight_amount' => 'float',
+        'external_freight_cash_movement_id' => 'integer',
         'discount_amount' => 'float',
         'edit_count' => 'integer',
         'point_of_sale' => 'integer',
@@ -70,6 +77,40 @@ class SupplierInvoice extends Model
         'internal_taxes' => 'float',
         'affects_vat_book' => 'boolean',
     ];
+
+    public static function hasFreightProrationColumns(?string $connection = null): bool
+    {
+        return SchemaSafeSoftDeletes::hasColumn('supplier_invoices', 'prorate_freight', $connection)
+            && SchemaSafeSoftDeletes::hasColumn('supplier_invoices', 'freight_proration_mode', $connection)
+            && SchemaSafeSoftDeletes::hasColumn('supplier_invoices', 'external_freight_amount', $connection);
+    }
+
+    public static function hasExternalFreightMovementColumn(?string $connection = null): bool
+    {
+        return SchemaSafeSoftDeletes::hasColumn('supplier_invoices', 'external_freight_cash_movement_id', $connection);
+    }
+
+    protected static function booted(): void
+    {
+        static::saving(function (SupplierInvoice $invoice) {
+            $conn = $invoice->getConnectionName();
+            if (! self::hasFreightProrationColumns($conn)) {
+                unset(
+                    $invoice->attributes['prorate_freight'],
+                    $invoice->attributes['freight_proration_mode'],
+                    $invoice->attributes['external_freight_amount']
+                );
+            }
+            if (! self::hasExternalFreightMovementColumn($conn)) {
+                unset($invoice->attributes['external_freight_cash_movement_id']);
+            }
+        });
+    }
+
+    public function externalFreightCashMovement()
+    {
+        return $this->belongsTo(CashMovement::class, 'external_freight_cash_movement_id')->withTrashed();
+    }
 
     public function supplier()
     {

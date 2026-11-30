@@ -150,6 +150,19 @@ class DemoEnvironmentTest extends TestCase
             "Vertical {$vertical} sales must never be in the future"
         );
         $this->assertSame(0, DB::table('electronic_invoices')->count());
+        $this->assertSame(
+            0,
+            DB::table('products')->whereNotNull('price_wholesale')->orWhereNotNull('price_card')->count(),
+            "Vertical {$vertical} demo products must leave fixed wholesale/card null so global % applies cleanly"
+        );
+        $barcodes = DB::table('products')->whereNotNull('barcode')->where('barcode', '!=', '')->pluck('barcode');
+        foreach ($barcodes as $bc) {
+            $this->assertMatchesRegularExpression(
+                '/^\d{8,14}$/',
+                (string) $bc,
+                "Vertical {$vertical} barcode '{$bc}' must be strictly numeric"
+            );
+        }
     }
 
     public function test_seed_guards_reject_non_trial_non_admin_double_seed_and_non_empty_store(): void
@@ -686,5 +699,169 @@ class DemoEnvironmentTest extends TestCase
             ->postJson('/api/system/demo/seed')
             ->assertStatus(200)
             ->assertJsonPath('status.demo_mode_active', true);
+    }
+
+    public function test_demo_mode_exposes_libro_iva_examples_without_creating_fiscal_rows_and_restores_tax_condition_on_reset(): void
+    {
+        $admin = $this->seedActiveTrialLicense('hardware_store');
+        BusinessSetting::updateOrCreate(['key' => 'tax_condition'], ['value' => 'Responsable Monotributo']);
+
+        $this->actingAsAdmin($admin)
+            ->postJson('/api/system/demo/seed')
+            ->assertStatus(200)
+            ->assertJsonPath('status.demo_mode_active', true);
+
+        // /api/settings refleja IVA Responsable Inscripto durante el Modo Demo
+        $this->actingAsAdmin($admin)
+            ->getJson('/api/settings')
+            ->assertStatus(200)
+            ->assertJsonPath('tax_condition', BusinessSetting::ISSUER_TAX_RESPONSABLE_INSCRIPTO)
+            ->assertJsonPath('demo_mode_active', '1');
+
+        // Libro IVA Ventas, Libro IVA Compras y Posición Mensual devuelven ejemplos reales sin tocar electronic_invoices
+        $vatSalesRes = $this->actingAsAdmin($admin)
+            ->getJson('/api/reports/vat-sales?start_date=2026-11-01&end_date=2026-11-30')
+            ->assertStatus(200);
+
+        $this->assertGreaterThanOrEqual(4, $vatSalesRes->json('summary.invoices_count'));
+        $this->assertSame(1, $vatSalesRes->json('summary.credit_notes_count'));
+        $this->assertGreaterThan(0, (float) $vatSalesRes->json('summary.total_iva'));
+        $this->assertGreaterThan(0, (float) $vatSalesRes->json('summary.total_tributes'));
+        $this->assertSame(0, DB::table('electronic_invoices')->count());
+
+        $vatPosRes = $this->actingAsAdmin($admin)
+            ->getJson('/api/reports/vat-position?month=11&year=2026')
+            ->assertStatus(200);
+
+        $this->assertGreaterThan(0, (float) $vatPosRes->json('sales.fiscal_debit'));
+        $this->assertGreaterThan(0, (float) $vatPosRes->json('purchases.fiscal_credit'));
+
+        // Al limpiar la Demo, se restaura la condición fiscal previa y Libro IVA Ventas vuelve a vacío
+        $this->actingAsAdmin($admin)
+            ->postJson('/api/system/demo/reset', [
+                'admin_pin' => '1234',
+                'confirmation_text' => 'LIMPIAR',
+            ])
+            ->assertStatus(200)
+            ->assertJsonPath('result.cleaned', true);
+
+        $this->actingAsAdmin($admin)
+            ->getJson('/api/settings')
+            ->assertStatus(200)
+            ->assertJsonPath('tax_condition', 'Responsable Monotributo')
+            ->assertJsonPath('demo_mode_active', '0');
+
+        $this->actingAsAdmin($admin)
+            ->getJson('/api/reports/vat-sales?start_date=2026-11-01&end_date=2026-11-30')
+            ->assertStatus(200)
+            ->assertJsonPath('summary.vouchers_count', 0);
+    }
+
+    #[DataProvider('verticalProvider')]
+    public function test_hybrid_offline_webp_photos_rank_featured_items_at_top_of_pos_and_clean_up_on_reset(string $vertical): void
+    {
+        $admin = $this->seedActiveTrialLicense($vertical);
+
+        $this->actingAsAdmin($admin)
+            ->postJson('/api/system/demo/seed')
+            ->assertStatus(200)
+            ->assertJsonPath('status.demo_mode_active', true);
+
+        $allProducts = Product::query()->get();
+        $withPhotos = $allProducts->filter(fn (Product $p) => ! empty($p->image_path));
+        $typographic = $allProducts->filter(fn (Product $p) => empty($p->image_path));
+
+        $this->assertGreaterThanOrEqual(13, $withPhotos->count(), "Vertical {$vertical} should hydrate featured studio WebPs + Combo");
+        $this->assertGreaterThanOrEqual(8, $typographic->count(), "Vertical {$vertical} should preserve ~40% typographic cards");
+
+        $combo = $allProducts->firstWhere('is_combo', true);
+        $this->assertNotNull($combo, "Vertical {$vertical} must include a featured Combo");
+        $this->assertNotEmpty($combo->image_path, "Vertical {$vertical} Combo must have a studio photo");
+
+        foreach ($withPhotos as $photoProd) {
+            $this->assertStringStartsWith('products/demo/', (string) $photoProd->image_path);
+            $this->assertFileExists(storage_path('app/public/'.$photoProd->image_path));
+        }
+
+        // Top 10 del listado POS (/api/catalog/products ordena por sales_count DESC) debe mostrar 100% tarjetas con foto
+        $posRes = $this->actingAsAdmin($admin)
+            ->getJson('/api/catalog/products?per_page=10')
+            ->assertStatus(200);
+        $rawList = $posRes->json('data') ?? $posRes->json();
+        $topTen = collect($rawList)->take(10);
+        $this->assertCount(10, $topTen);
+        foreach ($topTen as $idx => $item) {
+            $this->assertNotEmpty(
+                $item['image_url'] ?? $item['image_path'] ?? null,
+                "Top POS card #{$idx} ({$item['name']}) in {$vertical} must have a studio photo"
+            );
+        }
+
+        // LIMPIAR elimina storage/app/public/products/demo pero conserva intacto resources/demo-assets
+        $this->actingAsAdmin($admin)
+            ->postJson('/api/system/demo/reset', [
+                'admin_pin' => '1234',
+                'confirmation_text' => 'LIMPIAR',
+            ])
+            ->assertStatus(200);
+
+        $this->assertDirectoryDoesNotExist(storage_path('app/public/products/demo'));
+        $this->assertDirectoryExists(resource_path('demo-assets/products/'.$vertical));
+
+        // Re-seed funciona sin internet regenerando las fotos desde la semilla inmutable
+        $this->actingAsAdmin($admin)
+            ->postJson('/api/system/demo/seed')
+            ->assertStatus(200);
+        $this->assertGreaterThanOrEqual(13, Product::whereNotNull('image_path')->count());
+    }
+
+    public function test_polirrubro_seeds_all_secondary_business_types_with_coherent_brands_capabilities_and_sales(): void
+    {
+        $admin = $this->seedActiveTrialLicense('retail');
+        BusinessSetting::updateOrCreate(
+            ['key' => 'license_secondary_business_types'],
+            ['value' => json_encode(['butcher', 'hardware_store', 'tech'])]
+        );
+
+        $this->actingAsAdmin($admin)
+            ->postJson('/api/system/demo/seed')
+            ->assertStatus(200)
+            ->assertJsonPath('status.demo_mode_active', true);
+
+        // 3 rubros secundarios x 5 ítems = 15 ítems SEC-* con marcas coherentes, F7 calc_config, pesables y servicio
+        $secProducts = Product::where('internal_code', 'LIKE', 'SEC-%')->with('brand')->get();
+        $this->assertCount(15, $secProducts);
+        $this->assertGreaterThanOrEqual(9, $secProducts->whereNotNull('image_path')->count());
+        $this->assertTrue($secProducts->contains(fn (Product $p) => $p->brand?->name === 'Frigorífico Guaraní'));
+        $this->assertTrue($secProducts->contains(fn (Product $p) => $p->brand?->name === 'Alba'));
+        $this->assertTrue($secProducts->contains(fn (Product $p) => $p->brand?->name === 'Samsung'));
+        $this->assertTrue($secProducts->contains(fn (Product $p) => ! empty($p->calc_config)));
+        $this->assertTrue($secProducts->contains(fn (Product $p) => (bool) $p->is_service === true));
+
+        // Capacidad de remitos activada por incluir hardware_store como secundario + Presupuesto Polirrubro + Factura con flete
+        $this->assertGreaterThan(0, DB::table('delivery_notes')->count());
+        $this->assertTrue(DB::table('quotes')->where('notes', 'LIKE', '%Polirrubro%')->exists());
+        $this->assertTrue(DB::table('supplier_invoices')->where('freight_amount', '>', 0)->exists());
+        $invoicesA = DB::table('supplier_invoices')->where('voucher_letter', 'A')->get();
+        foreach ($invoicesA as $inv) {
+            $itemsSub = (float) DB::table('supplier_invoice_items')->where('supplier_invoice_id', $inv->id)->sum('subtotal');
+            $commercialTotal = round($itemsSub + (float) $inv->freight_amount + (float) $inv->tax_amount - (float) $inv->discount_amount, 2);
+            $fiscalTotal = round(
+                (float) $inv->net_21 + (float) $inv->iva_21 + (float) $inv->net_105 + (float) $inv->iva_105
+                + (float) $inv->net_27 + (float) $inv->iva_27 + (float) $inv->iva_perception + (float) $inv->iibb_perception
+                + (float) $inv->non_taxed_amount + (float) $inv->exempt_amount + (float) $inv->internal_taxes,
+                2
+            );
+            $this->assertEqualsWithDelta((float) $inv->amount, $commercialTotal, 0.05);
+            $this->assertEqualsWithDelta((float) $inv->amount, $fiscalTotal, 0.05);
+        }
+
+        // Reporte de ganancia agrupado por rubro refleja ventas reales en el rubro principal y en los secundarios
+        $profitRes = $this->actingAsAdmin($admin)
+            ->getJson('/api/reports/sales-by-rubro?start_date=2026-11-01&end_date=2026-11-30')
+            ->assertStatus(200);
+        $profitGroups = $profitRes->json('data') ?? $profitRes->json();
+        $this->assertGreaterThanOrEqual(2, count($profitGroups));
+        $this->assertSame(0, DB::table('electronic_invoices')->count());
     }
 }

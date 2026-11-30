@@ -21,6 +21,7 @@ use Database\Seeders\ExpenseCategorySeeder;
 use Database\Seeders\PaymentMethodSeeder;
 use DomainException;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -310,12 +311,25 @@ class DemoEnvironmentService
                         }
                     }
 
+                    $prevTaxCondition = BusinessSetting::where('key', 'demo_prev_tax_condition')->value('value');
+                    if ($prevTaxCondition !== null) {
+                        if ($prevTaxCondition === '__NULL__') {
+                            BusinessSetting::where('key', 'tax_condition')->delete();
+                        } else {
+                            BusinessSetting::updateOrCreate(
+                                ['key' => 'tax_condition'],
+                                ['value' => $prevTaxCondition]
+                            );
+                        }
+                    }
+
                     BusinessSetting::updateOrCreate(['key' => 'demo_mode_active'], ['value' => '0']);
                     BusinessSetting::updateOrCreate(['key' => 'demo_onboarding_dismissed'], ['value' => '1']);
                     BusinessSetting::whereIn('key', [
                         'demo_seeded_at',
                         'demo_max_seeded_product_id',
                         'demo_prev_enable_advanced_price_tiers',
+                        'demo_prev_tax_condition',
                     ])->delete();
 
                     // Reiniciar anchors de IDs sin retroceder jamás license_max_observed_at ni last_license_check
@@ -334,6 +348,7 @@ class DemoEnvironmentService
                 } catch (\Throwable) {
                 }
             }
+            $this->cleanupDemoProductsDirectory();
 
             ReportCacheService::flush();
             BatchStockService::flushSchemaCache();
@@ -426,6 +441,7 @@ class DemoEnvironmentService
                 } catch (\Throwable) {
                 }
             }
+            $this->cleanupDemoProductsDirectory();
 
             ReportCacheService::flush();
             BatchStockService::flushSchemaCache();
@@ -488,6 +504,18 @@ class DemoEnvironmentService
             }
         }
 
+        $prevTaxCondition = BusinessSetting::where('key', 'demo_prev_tax_condition')->value('value');
+        if ($prevTaxCondition !== null) {
+            if ($prevTaxCondition === '__NULL__') {
+                BusinessSetting::where('key', 'tax_condition')->delete();
+            } else {
+                BusinessSetting::updateOrCreate(
+                    ['key' => 'tax_condition'],
+                    ['value' => $prevTaxCondition]
+                );
+            }
+        }
+
         BusinessSetting::updateOrCreate(['key' => 'demo_mode_active'], ['value' => '0']);
         BusinessSetting::updateOrCreate(
             ['key' => 'demo_onboarding_dismissed'],
@@ -497,6 +525,7 @@ class DemoEnvironmentService
             'demo_seeded_at',
             'demo_max_seeded_product_id',
             'demo_prev_enable_advanced_price_tiers',
+            'demo_prev_tax_condition',
         ])->delete();
 
         // Reiniciar anchors de IDs sin retroceder jamás license_max_observed_at ni last_license_check
@@ -581,6 +610,76 @@ class DemoEnvironmentService
         return array_values(array_unique(array_filter($paths)));
     }
 
+    private function ensurePublicStorageLink(): void
+    {
+        $publicStorage = public_path('storage');
+        if (! is_dir($publicStorage) && ! file_exists($publicStorage)) {
+            try {
+                Artisan::call('storage:link');
+            } catch (\Throwable) {
+            }
+        }
+    }
+
+    private function cleanupDemoProductsDirectory(): void
+    {
+        try {
+            if (Storage::disk('public')->exists('products/demo')) {
+                Storage::disk('public')->deleteDirectory('products/demo');
+            }
+        } catch (\Throwable) {
+        }
+    }
+
+    private function hydrateDemoProductImage(?string $assetRelPath, string $productCode): ?string
+    {
+        if ($assetRelPath === null || trim($assetRelPath) === '') {
+            return null;
+        }
+
+        $cleanRel = ltrim(str_replace('\\', '/', trim($assetRelPath)), '/');
+        $srcPath = resource_path('demo-assets/products/'.$cleanRel);
+        if (! is_file($srcPath)) {
+            return null;
+        }
+
+        $safeCode = strtolower((string) preg_replace('/[^a-zA-Z0-9_-]/', '_', $productCode));
+        $destRel = 'products/demo/'.$safeCode.'.webp';
+
+        try {
+            Storage::disk('public')->put($destRel, (string) file_get_contents($srcPath));
+
+            return $destRel;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function gcd(int $a, int $b): int
+    {
+        $a = abs($a);
+        $b = abs($b);
+        while ($b !== 0) {
+            [$a, $b] = [$b, $a % $b];
+        }
+
+        return max(1, $a);
+    }
+
+    private function coprimeStep(int $count, int $preferred = 3): int
+    {
+        if ($count <= 1) {
+            return 1;
+        }
+        foreach ([$preferred, 5, 7, 11, 13, 17, 1] as $candidate) {
+            if ($candidate > 0 && $this->gcd($count, $candidate) === 1) {
+                return $candidate;
+            }
+        }
+
+        return 1;
+    }
+
     private function runSeedTransaction(User $actor): array
     {
         // 0. Si existían únicamente registros en Papelera (SoftDeletes) sin ventas ni comprobantes fiscales,
@@ -615,6 +714,9 @@ class DemoEnvironmentService
 
         $now = now();
         $nowStr = $now->format('Y-m-d H:i:s');
+
+        $this->ensurePublicStorageLink();
+        $this->cleanupDemoProductsDirectory();
 
         // 1. Asegurar registros base
         $register = CashRegister::withTrashed()->find(1);
@@ -717,14 +819,16 @@ class DemoEnvironmentService
                 $expDate = $now->copy()->addDays((int) $item['exp_days'])->format('Y-m-d');
             }
 
+            $imagePath = $this->hydrateDemoProductImage($item['image'] ?? null, $item['code']);
+
             $payload = [
                 'name' => $item['name'],
                 'barcode' => $barcode,
                 'internal_code' => $item['code'],
                 'cost_price' => round((float) $item['cost'], 2),
                 'selling_price' => round((float) $item['price'], 2),
-                'price_wholesale' => round((float) $item['price'] * 0.88, 2),
-                'price_card' => round((float) $item['price'] * 1.15, 2),
+                'price_wholesale' => null,
+                'price_card' => null,
                 'iva_rate' => (float) ($item['iva'] ?? 21.00),
                 'stock' => (float) $item['stock'],
                 'min_stock' => (float) $item['min_stock'],
@@ -739,6 +843,7 @@ class DemoEnvironmentService
                 'expiry_alert_days' => 15,
                 'unit_type' => (string) ($item['unit_type'] ?? 'un'),
                 'calc_config' => isset($item['calc_config']) ? json_encode($item['calc_config'], JSON_UNESCAPED_UNICODE) : null,
+                'image_path' => $imagePath,
                 'category_id' => $categoryIds[$item['cat']] ?? reset($categoryIds),
                 'brand_id' => $brandIds[$item['brand']] ?? reset($brandIds),
                 'supplier_id' => $supplierIds[0],
@@ -765,63 +870,122 @@ class DemoEnvironmentService
                 'id' => $pid,
                 'track_batches' => $trackBatches,
                 'is_service' => $isService,
+                'is_combo' => false,
+                'image_path' => $imagePath,
             ]);
             $productRecords[] = $record;
             $productByCode[$item['code']] = $record;
         }
 
-        // 4b. Rubro secundario opcional (Polirrubro Mixto)
+        // 4b. Rubros secundarios opcionales (Polirrubro Mixto: soporta 1 o múltiples rubros adicionales)
+        $secondaryQuoteItems = [];
         if (! empty($secondaryTypes)) {
-            $secType = $secondaryTypes[0];
-            $secRubroName = SystemRubroSyncService::BUSINESS_TYPE_NAMES[$secType] ?? null;
-            $secRubroId = $secRubroName ? Rubro::where('name', $secRubroName)->value('id') : null;
-            if ($secRubroId) {
+            $firstBrandId = reset($brandIds);
+            foreach ($secondaryTypes as $secType) {
+                $secRubroName = SystemRubroSyncService::BUSINESS_TYPE_NAMES[$secType] ?? null;
+                $secRubroId = null;
+                if (Rubro::hasExtendedRubroColumns()) {
+                    $secRubroId = Rubro::where('vertical_type', $secType)->value('id');
+                }
+                if (! $secRubroId && $secRubroName) {
+                    $secRubroId = Rubro::where('name', $secRubroName)->value('id');
+                }
+                if (! $secRubroId) {
+                    continue;
+                }
+
                 $secCatId = DB::table('categories')->insertGetId([
                     'rubro_id' => $secRubroId,
                     'name' => 'Destacados '.($secRubroName ?? 'Anexo'),
-                    'description' => 'Productos de rubro secundario en Polirrubro Mixto',
+                    'description' => 'Productos de rubro adicional en Polirrubro Mixto',
                     'created_at' => $nowStr,
                     'updated_at' => $nowStr,
                 ]);
-                $firstBrandId = reset($brandIds);
-                foreach (DemoVerticalCatalogs::secondarySnippetFor($secType) as $sItem) {
+
+                foreach (DemoVerticalCatalogs::secondarySnippetFor($secType) as $sIdx => $sItem) {
                     $plu = str_pad((string) $seq, 5, '0', STR_PAD_LEFT);
                     $seq++;
+                    $isSecService = (bool) ($sItem['is_service'] ?? false);
                     $isWeight = (bool) ($sItem['weight'] ?? false);
+                    $secTrackBatches = $hasLotSchema && $batchesEnabled && ! $isSecService && ! empty($sItem['track_batches']);
+                    $secExpDate = ! empty($sItem['exp_days'])
+                        ? $now->copy()->addDays((int) $sItem['exp_days'])->format('Y-m-d')
+                        : null;
+                    $secImagePath = $this->hydrateDemoProductImage($sItem['image'] ?? null, $sItem['code']);
+
+                    $sBrandName = trim((string) ($sItem['brand'] ?? ''));
+                    if ($sBrandName !== '' && ! isset($brandIds[$sBrandName])) {
+                        $existingBrandId = DB::table('brands')->where('name', $sBrandName)->value('id');
+                        $brandIds[$sBrandName] = $existingBrandId ?: DB::table('brands')->insertGetId([
+                            'name' => $sBrandName,
+                            'description' => null,
+                            'created_at' => $nowStr,
+                            'updated_at' => $nowStr,
+                        ]);
+                    }
+                    $resolvedSecBrandId = ($sBrandName !== '' && isset($brandIds[$sBrandName]))
+                        ? $brandIds[$sBrandName]
+                        : $firstBrandId;
+
                     $secPayload = [
                         'name' => $sItem['name'],
-                        'barcode' => $isWeight ? null : $barcodeService->generateInternalEan13($plu),
+                        'barcode' => ($isWeight || $isSecService) ? null : $barcodeService->generateInternalEan13($plu),
                         'internal_code' => $sItem['code'],
                         'cost_price' => round((float) $sItem['cost'], 2),
                         'selling_price' => round((float) $sItem['price'], 2),
-                        'price_wholesale' => round((float) $sItem['price'] * 0.88, 2),
-                        'price_card' => round((float) $sItem['price'] * 1.15, 2),
+                        'price_wholesale' => null,
+                        'price_card' => null,
                         'iva_rate' => (float) ($sItem['iva'] ?? 21.00),
                         'stock' => (float) $sItem['stock'],
                         'min_stock' => (float) $sItem['min_stock'],
                         'active' => true,
                         'needs_catalog_review' => false,
                         'is_combo' => false,
-                        'is_service' => false,
+                        'is_service' => $isSecService,
                         'is_sold_by_weight' => $isWeight,
                         'sales_count' => 0,
+                        'vencimiento_dias' => ! empty($sItem['exp_days']) && (int) $sItem['exp_days'] > 0 ? (int) $sItem['exp_days'] : null,
+                        'expiration_date' => $secExpDate,
+                        'expiry_alert_days' => 15,
                         'unit_type' => (string) ($sItem['unit_type'] ?? 'un'),
+                        'calc_config' => isset($sItem['calc_config']) ? json_encode($sItem['calc_config'], JSON_UNESCAPED_UNICODE) : null,
+                        'image_path' => $secImagePath,
                         'category_id' => $secCatId,
-                        'brand_id' => $firstBrandId,
+                        'brand_id' => $resolvedSecBrandId,
                         'supplier_id' => $supplierIds[1] ?? $supplierIds[0],
                         'created_at' => $nowStr,
                         'updated_at' => $nowStr,
                         'deleted_at' => null,
                     ];
+                    if ($hasLotSchema) {
+                        $secPayload['track_batches'] = $secTrackBatches;
+                        $secPayload['lot_deduction_policy'] = 'fefo';
+                        $secPayload['allow_sell_expired'] = false;
+                    }
                     if ($hasExtendedCols) {
-                        $secPayload['supplier_sku'] = $sItem['code'];
+                        $secPayload['supplier_sku'] = $sItem['sku'] ?? $sItem['code'];
                         $secPayload['storage_location'] = $sItem['loc'] ?? null;
                         $secPayload['technical_spec'] = $sItem['spec'] ?? null;
+                        $secPayload['purchase_package_name'] = $sItem['pkg'] ?? null;
+                        $secPayload['conversion_factor'] = $sItem['conv'] ?? null;
                     }
                     $pid = DB::table('products')->insertGetId($secPayload);
-                    $record = array_merge($sItem, ['id' => $pid, 'track_batches' => false, 'is_service' => false]);
+                    $record = array_merge($sItem, [
+                        'id' => $pid,
+                        'track_batches' => $secTrackBatches,
+                        'is_service' => $isSecService,
+                        'is_combo' => false,
+                        'image_path' => $secImagePath,
+                    ]);
                     $productRecords[] = $record;
                     $productByCode[$sItem['code']] = $record;
+
+                    if ($sIdx < 2 && count($secondaryQuoteItems) < 4) {
+                        $secondaryQuoteItems[] = [
+                            'code' => $sItem['code'],
+                            'qty' => $isWeight ? 2.5 : 4,
+                        ];
+                    }
                 }
             }
         }
@@ -829,14 +993,21 @@ class DemoEnvironmentService
         // 5. Combo y Ofertas Activas
         $comboDef = $catalog['combo'];
         $comboPlu = str_pad((string) $seq, 5, '0', STR_PAD_LEFT);
+        $comboCost = 0.0;
+        foreach ($comboDef['items'] as $ci) {
+            if (isset($productByCode[$ci['code']])) {
+                $comboCost += ((float) $productByCode[$ci['code']]['cost']) * ((float) $ci['qty']);
+            }
+        }
+        $comboImagePath = $this->hydrateDemoProductImage($comboDef['image'] ?? null, $comboDef['internal_code']);
         $comboId = DB::table('products')->insertGetId([
             'name' => $comboDef['name'],
             'barcode' => $barcodeService->generateInternalEan13($comboPlu),
             'internal_code' => $comboDef['internal_code'],
-            'cost_price' => 0,
+            'cost_price' => round($comboCost, 2),
             'selling_price' => $comboDef['selling_price'],
-            'price_wholesale' => round($comboDef['selling_price'] * 0.90, 2),
-            'price_card' => round($comboDef['selling_price'] * 1.15, 2),
+            'price_wholesale' => null,
+            'price_card' => null,
             'iva_rate' => 21.00,
             'stock' => 10,
             'min_stock' => 2,
@@ -847,6 +1018,7 @@ class DemoEnvironmentService
             'is_sold_by_weight' => false,
             'sales_count' => 0,
             'unit_type' => 'un',
+            'image_path' => $comboImagePath,
             'category_id' => $categoryIds[$comboDef['category_key']] ?? reset($categoryIds),
             'brand_id' => $brandIds[$comboDef['brand']] ?? reset($brandIds),
             'supplier_id' => $supplierIds[0],
@@ -865,6 +1037,19 @@ class DemoEnvironmentService
                 ]);
             }
         }
+        $comboRecord = [
+            'id' => $comboId,
+            'code' => $comboDef['internal_code'],
+            'name' => $comboDef['name'],
+            'cost' => round($comboCost, 2),
+            'price' => (float) $comboDef['selling_price'],
+            'iva' => 21.00,
+            'weight' => false,
+            'is_service' => false,
+            'is_combo' => true,
+            'track_batches' => false,
+            'image_path' => $comboImagePath,
+        ];
 
         foreach ($catalog['offers'] as $off) {
             $offerId = DB::table('offers')->insertGetId([
@@ -958,14 +1143,31 @@ class DemoEnvironmentService
         // 9. Turnos Históricos Cerrados (1 hace 20 días p/ comparativa + 9 en últimos 10 días) + 1 Turno Abierto HOY
         $salesSummary = $this->seedShiftsAndSales(
             $actor->id,
-            $productRecords,
+            array_merge([$comboRecord], $productRecords),
             $customerIds,
             $batchesByProductId,
             $now
         );
 
         // 10. Presupuestos, Cheques de Terceros y Remitos de Logística
-        $this->seedQuotes($catalog['quotes'], $productByCode, $actor->id, $now);
+        $quotesToSeed = $catalog['quotes'];
+        if (! empty($secondaryQuoteItems)) {
+            $quotesToSeed[] = [
+                'status' => 'pending',
+                'customer_name' => 'Cliente Polirrubro Integral',
+                'customer_phone' => '3704-590011',
+                'notes' => 'Cotización combinada de rubros adicionales (Demo Polirrubro).',
+                'price_list' => 'base',
+                'days_offset' => 9,
+                'items' => $secondaryQuoteItems,
+            ];
+        }
+        $this->seedQuotes($quotesToSeed, $productByCode, $actor->id, $now);
+
+        $effectiveVerticals = array_values(array_unique(array_merge([$businessType], $secondaryTypes)));
+        if (in_array('hardware_store', $effectiveVerticals, true)) {
+            $catalog['delivery_notes'] = true;
+        }
         $this->seedChecksAndDeliveryNotes(
             $catalog,
             $customerIds,
@@ -976,8 +1178,8 @@ class DemoEnvironmentService
             $now
         );
 
-        // 11. Activar temporalmente listas de precios avanzadas en Ferretería/Bazar para lucirlas
-        if (in_array($businessType, ['hardware_store', 'general'], true)) {
+        // 11. Activar temporalmente listas de precios avanzadas en Ferretería/Bazar y condición RI para Libro de IVA Demo
+        if (! empty(array_intersect($effectiveVerticals, ['hardware_store', 'general']))) {
             $prevTierSetting = BusinessSetting::where('key', 'enable_advanced_price_tiers')->value('value');
             if ($prevTierSetting !== '1') {
                 BusinessSetting::updateOrCreate(
@@ -989,6 +1191,18 @@ class DemoEnvironmentService
                     ['value' => '1']
                 );
             }
+        }
+
+        $prevTaxCondition = BusinessSetting::where('key', 'tax_condition')->value('value');
+        if ($prevTaxCondition !== BusinessSetting::ISSUER_TAX_RESPONSABLE_INSCRIPTO) {
+            BusinessSetting::updateOrCreate(
+                ['key' => 'demo_prev_tax_condition'],
+                ['value' => $prevTaxCondition === null ? '__NULL__' : (string) $prevTaxCondition]
+            );
+            BusinessSetting::updateOrCreate(
+                ['key' => 'tax_condition'],
+                ['value' => BusinessSetting::ISSUER_TAX_RESPONSABLE_INSCRIPTO]
+            );
         }
 
         $maxProductId = (int) DB::table('products')->max('id');
@@ -1014,13 +1228,25 @@ class DemoEnvironmentService
     {
         $invoiceIds = [];
         $samples = [
-            ['sup_idx' => 0, 'days_ago' => 11, 'status' => 'paid', 'letter' => 'A', 'pos' => 1, 'num' => '00048211', 'items' => [0, 1, 2]],
-            ['sup_idx' => 0, 'days_ago' => 5, 'status' => 'pending', 'letter' => 'A', 'pos' => 1, 'num' => '00049104', 'items' => [3, 4, 5]],
-            ['sup_idx' => 1, 'days_ago' => 3, 'status' => 'partial', 'letter' => 'A', 'pos' => 2, 'num' => '00012890', 'items' => [6, 7, 8]],
+            ['sup_idx' => 0, 'days_ago' => 11, 'status' => 'paid', 'letter' => 'A', 'pos' => 1, 'num' => '00048211', 'items' => [0, 1, 2], 'iibb_rate' => 0.0, 'freight' => 0.0],
+            ['sup_idx' => 0, 'days_ago' => 5, 'status' => 'pending', 'letter' => 'A', 'pos' => 1, 'num' => '00049104', 'items' => [3, 4, 5], 'iibb_rate' => 0.0, 'freight' => 12500.0],
+            ['sup_idx' => 1, 'days_ago' => 3, 'status' => 'partial', 'letter' => 'A', 'pos' => 2, 'num' => '00012890', 'items' => [6, 7, 8], 'iibb_rate' => 0.025, 'freight' => 0.0],
         ];
 
         foreach ($samples as $sample) {
             $issueAt = $now->copy()->subDays($sample['days_ago'])->setTime(11, 15, 0);
+            // En días 1..5 del mes, asegurar que las 2 compras recientes caigan en el mes en curso
+            // (respetando siempre issueAt < now) para que Libro IVA Compras y Posición Mensual tengan ejemplos.
+            if ($sample['days_ago'] <= 5 && ($issueAt->year !== $now->year || $issueAt->month !== $now->month)) {
+                $candidate = $now->copy()->startOfMonth()->addMinutes($sample['days_ago'] === 3 ? 120 : 60);
+                $latestSafe = $now->copy()->subMinutes(10);
+                if ($candidate->greaterThan($latestSafe)) {
+                    $candidate = $latestSafe;
+                }
+                if ($candidate->year === $now->year && $candidate->month === $now->month) {
+                    $issueAt = $candidate;
+                }
+            }
             $issueStr = $issueAt->format('Y-m-d H:i:s');
             $net21 = 0.0;
             $itemRows = [];
@@ -1051,8 +1277,10 @@ class DemoEnvironmentService
                 continue;
             }
 
+            $freightAmt = round((float) ($sample['freight'] ?? 0.0), 2);
             $iva21 = round($net21 * 0.21, 2);
-            $totalAmount = round($net21 + $iva21, 2);
+            $iibbPerception = $sample['iibb_rate'] > 0 ? round($net21 * (float) $sample['iibb_rate'], 2) : 0.0;
+            $totalAmount = round($net21 + $iva21 + $iibbPerception + $freightAmt, 2);
             $supId = $supplierIds[$sample['sup_idx']] ?? $supplierIds[0];
 
             $invId = DB::table('supplier_invoices')->insertGetId([
@@ -1063,8 +1291,8 @@ class DemoEnvironmentService
                 'voucher_number' => $sample['num'],
                 'status' => $sample['status'],
                 'amount' => $totalAmount,
-                'tax_amount' => $iva21,
-                'freight_amount' => 0,
+                'tax_amount' => round($iva21 + $iibbPerception, 2),
+                'freight_amount' => $freightAmt,
                 'discount_amount' => 0,
                 'net_21' => round($net21, 2),
                 'iva_21' => $iva21,
@@ -1072,10 +1300,10 @@ class DemoEnvironmentService
                 'iva_105' => 0,
                 'net_27' => 0,
                 'iva_27' => 0,
-                'non_taxed_amount' => 0,
+                'non_taxed_amount' => $freightAmt,
                 'exempt_amount' => 0,
                 'iva_perception' => 0,
-                'iibb_perception' => 0,
+                'iibb_perception' => $iibbPerception,
                 'internal_taxes' => 0,
                 'affects_vat_book' => true,
                 'invoice_number' => sprintf('%s %05d-%s', $sample['letter'], $sample['pos'], $sample['num']),
@@ -1263,13 +1491,24 @@ class DemoEnvironmentService
         ];
 
         $methodCycle = ['cash', 'cash', 'card_debit', 'transfer', 'card_credit', 'mercadopago_qr', 'cash', 'cuenta_corriente'];
-        $totalProducts = count($products);
+        $featuredPool = array_values(array_filter($products, fn ($p) => ! empty($p['image_path']) || ! empty($p['is_combo'])));
+        $secondaryPool = array_values(array_filter($products, fn ($p) => empty($p['image_path']) && empty($p['is_combo'])));
+        if (empty($featuredPool)) {
+            $featuredPool = array_values($products);
+            $secondaryPool = [];
+        }
+        $featuredCount = count($featuredPool);
+        $secondaryCount = count($secondaryPool);
+        $featuredStep = $this->coprimeStep($featuredCount, 3);
+        $secondaryStep = $this->coprimeStep($secondaryCount, 2);
         $hasLotSchema = BatchStockService::hasLotTrackingSchema();
 
         $totalSalesCreated = 0;
         $openShiftId = 0;
         $recentSaleIds = [];
-        $prodCursor = 0;
+        $featuredCursor = 0;
+        $secondaryCursor = 0;
+        $slotCounter = 0;
 
         foreach ($shiftPlans as $sIdx => $plan) {
             if ($plan['is_open']) {
@@ -1336,15 +1575,35 @@ class DemoEnvironmentService
                     ? $internalCustomerId
                     : (($methodCode === 'cuenta_corriente' || $i % 3 === 0) ? $normalCustomerIds[$i % count($normalCustomerIds)] : null);
 
-                // Construir entre 1 y 3 ítems por ticket
+                // Construir entre 1 y 3 ítems por ticket priorizando el Pool Estrella (con foto + Combo)
+                // y rotando con paso coprimo los ítems tipográficos para poblar todo el catálogo sin colisiones MCD.
                 $itemsInTicket = ($i % 3) + 1;
                 $baseSubtotal = 0.0;
                 $pendingItems = [];
+                $pickedIdsInTicket = [];
 
                 for ($k = 0; $k < $itemsInTicket; $k++) {
-                    $prod = $products[$prodCursor % $totalProducts];
-                    $prodCursor += 3;
-                    $qty = (! empty($prod['weight'])) ? 1.250 : (($k === 0) ? 2.000 : 1.000);
+                    $useSecondary = ($secondaryCount > 0) && (($slotCounter % 5) === 4);
+                    $slotCounter++;
+
+                    if ($useSecondary) {
+                        $prod = $secondaryPool[$secondaryCursor % $secondaryCount];
+                        $secondaryCursor += $secondaryStep;
+                        if (in_array($prod['id'], $pickedIdsInTicket, true) && $secondaryCount > 1) {
+                            $prod = $secondaryPool[$secondaryCursor % $secondaryCount];
+                            $secondaryCursor += $secondaryStep;
+                        }
+                    } else {
+                        $prod = $featuredPool[$featuredCursor % $featuredCount];
+                        $featuredCursor += $featuredStep;
+                        if (in_array($prod['id'], $pickedIdsInTicket, true) && $featuredCount > 1) {
+                            $prod = $featuredPool[$featuredCursor % $featuredCount];
+                            $featuredCursor += $featuredStep;
+                        }
+                    }
+                    $pickedIdsInTicket[] = $prod['id'];
+
+                    $qty = (! empty($prod['weight'])) ? 1.250 : ((! empty($prod['is_combo'])) ? 1.000 : (($k === 0) ? 2.000 : 1.000));
                     $unitPrice = (float) $prod['price'];
                     $unitCost = (float) $prod['cost'];
                     $ivaRate = (float) ($prod['iva'] ?? 21.00);
@@ -1416,7 +1675,7 @@ class DemoEnvironmentService
                         'updated_at' => $saleAtStr,
                     ]);
 
-                    if (empty($prod['is_service'])) {
+                    if (empty($prod['is_service']) && empty($prod['is_combo'])) {
                         $stockMovementsBatch[] = [
                             'product_id' => $prod['id'],
                             'batch_id' => $batchesByProduct[$prod['id']][0]['id'] ?? null,

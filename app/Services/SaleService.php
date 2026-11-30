@@ -908,6 +908,7 @@ class SaleService
                     }
                 }
                 $costPrice = max(0.0, round((float) ($itemData['cost_price'] ?? $itemData['unit_cost_price'] ?? 0), 2));
+                $tempFreightPerUnit = max(0.0, round((float) ($itemData['supplier_freight_per_unit'] ?? 0), 2));
                 if ($costPrice <= 0 && ! empty($itemData['combo_ingredients']) && is_array($itemData['combo_ingredients'])) {
                     $computedCost = 0.0;
                     foreach ($itemData['combo_ingredients'] as $ing) {
@@ -918,7 +919,13 @@ class SaleService
                         }
                     }
                     $costPrice = max(0.0, round($computedCost, 2));
+                } elseif ($tempFreightPerUnit > 0 && ($costPrice - $tempFreightPerUnit) <= 0.004) {
+                    // Protección Costo Base $0: no registrar un flete aislado como costo total de mercadería
+                    $costPrice = 0.0;
                 }
+                $resolvedTempUnitFreight = ($costPrice > 0.004 && $tempFreightPerUnit > 0.004)
+                    ? round(min($costPrice, $tempFreightPerUnit), 2)
+                    : null;
                 $ivaRate = isset($itemData['iva_rate']) && is_numeric($itemData['iva_rate'])
                     ? (float) $itemData['iva_rate']
                     : 21.00;
@@ -933,6 +940,7 @@ class SaleService
                     'custom_details' => $customDetails,
                     'quantity' => $quantity,
                     'unit_cost_price' => $costPrice,
+                    'unit_freight_cost' => $resolvedTempUnitFreight,
                     'unit_price' => $unitPrice,
                     'subtotal' => $subtotal,
                     'iva_rate' => $ivaRate,
@@ -967,10 +975,36 @@ class SaleService
                 }
             }
 
+            $baseCatalogCost = $this->stockService->calculateCostPrice($product, $sale);
+            $freightPerUnit = max(0.0, round((float) ($itemData['supplier_freight_per_unit'] ?? 0), 2));
+            $catalogEmbeddedFreight = (Product::hasFreightBreakdownColumns() && $product->supplier_freight_cost !== null && (float) $product->supplier_freight_cost > 0)
+                ? round((float) $product->supplier_freight_cost, 2)
+                : 0.0;
+
             if (isset($itemData['custom_cost_price']) && is_numeric($itemData['custom_cost_price']) && (float) $itemData['custom_cost_price'] >= 0) {
-                $costPrice = round((float) $itemData['custom_cost_price'], 2);
+                $rawCustomCost = round((float) $itemData['custom_cost_price'], 2);
+                if ($freightPerUnit > 0 && $baseCatalogCost <= 0.004 && ($rawCustomCost - $freightPerUnit) <= 0.004) {
+                    // Protección Costo = $0: si el artículo no tenía costo base en catálogo ni se ingresó costo base manual,
+                    // no guardar el flete aislado como costo de mercadería para evitar márgenes ficticios (~90%) en reportes.
+                    $costPrice = 0.0;
+                } else {
+                    $costPrice = $rawCustomCost;
+                }
             } else {
-                $costPrice = $this->stockService->calculateCostPrice($product, $sale);
+                $costPrice = $baseCatalogCost;
+            }
+
+            $resolvedUnitFreight = null;
+            if ($costPrice > 0.004) {
+                if ($freightPerUnit > 0.004) {
+                    if ($catalogEmbeddedFreight > 0.004 && abs($costPrice - ($baseCatalogCost + $freightPerUnit)) <= 0.02) {
+                        $resolvedUnitFreight = round(min($costPrice, $catalogEmbeddedFreight + $freightPerUnit), 2);
+                    } else {
+                        $resolvedUnitFreight = round(min($costPrice, $freightPerUnit), 2);
+                    }
+                } elseif (! isset($itemData['custom_cost_price']) && $catalogEmbeddedFreight > 0.004) {
+                    $resolvedUnitFreight = round(min($costPrice, $catalogEmbeddedFreight), 2);
+                }
             }
 
             $ivaRate = isset($itemData['iva_rate']) && is_numeric($itemData['iva_rate'])
@@ -986,6 +1020,7 @@ class SaleService
                 'custom_details' => $customDetails,
                 'quantity' => $quantity,
                 'unit_cost_price' => $costPrice,
+                'unit_freight_cost' => $resolvedUnitFreight,
                 'unit_price' => $unitPrice,
                 'subtotal' => $subtotal,
                 'iva_rate' => $ivaRate,

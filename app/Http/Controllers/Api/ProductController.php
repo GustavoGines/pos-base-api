@@ -45,10 +45,96 @@ class ProductController extends Controller
             if (BatchStockService::hasLotTrackingSchema()) {
                 $ingCols .= ',track_batches';
             }
+            if (Product::hasFreightBreakdownColumns()) {
+                $ingCols .= ',base_cost_price,supplier_freight_cost';
+            }
             $relations[] = "recipeItems.ingredient:{$ingCols}";
         }
 
         return $relations;
+    }
+
+    /**
+     * Normaliza la persistencia o limpieza del desglose `base_cost_price + supplier_freight_cost`
+     * manteniendo siempre `cost_price` como el Costo Real puesto en local.
+     */
+    private function normalizeFreightBreakdownPayload(array $validated, ?Product $existing = null): array
+    {
+        if (! Product::hasFreightBreakdownColumns()) {
+            unset(
+                $validated['base_cost_price'],
+                $validated['supplier_freight_cost'],
+                $validated['supplier_freight_mode'],
+                $validated['supplier_freight_raw_value']
+            );
+
+            return $validated;
+        }
+
+        $isCombo = array_key_exists('is_combo', $validated)
+            ? (bool) $validated['is_combo']
+            : (bool) ($existing?->is_combo ?? false);
+        $isService = array_key_exists('is_service', $validated)
+            ? (bool) $validated['is_service']
+            : (bool) ($existing?->is_service ?? false);
+
+        if ($isCombo || $isService) {
+            $validated['base_cost_price'] = null;
+            $validated['supplier_freight_cost'] = null;
+            $validated['supplier_freight_mode'] = null;
+            $validated['supplier_freight_raw_value'] = null;
+
+            return $validated;
+        }
+
+        if (array_key_exists('supplier_freight_cost', $validated)) {
+            $fCost = $validated['supplier_freight_cost'] !== null
+                ? round((float) $validated['supplier_freight_cost'], 2)
+                : 0.0;
+            $effectiveCost = array_key_exists('cost_price', $validated)
+                ? round((float) $validated['cost_price'], 2)
+                : round((float) ($existing?->cost_price ?? 0.0), 2);
+
+            if ($fCost > 0.004 && $effectiveCost > 0.004) {
+                $baseCost = array_key_exists('base_cost_price', $validated) && $validated['base_cost_price'] !== null
+                    ? round((float) $validated['base_cost_price'], 2)
+                    : max(0.0, round($effectiveCost - $fCost, 2));
+
+                if ($baseCost > 0.004) {
+                    $validated['base_cost_price'] = $baseCost;
+                    $validated['supplier_freight_cost'] = $fCost;
+                    $validated['supplier_freight_mode'] = ! empty($validated['supplier_freight_mode'])
+                        ? (string) $validated['supplier_freight_mode']
+                        : ($existing?->supplier_freight_mode ?? 'per_unit');
+                    $validated['supplier_freight_raw_value'] = array_key_exists('supplier_freight_raw_value', $validated)
+                        && $validated['supplier_freight_raw_value'] !== null
+                        ? round((float) $validated['supplier_freight_raw_value'], 2)
+                        : $fCost;
+
+                    return $validated;
+                }
+            }
+
+            $validated['base_cost_price'] = null;
+            $validated['supplier_freight_cost'] = null;
+            $validated['supplier_freight_mode'] = null;
+            $validated['supplier_freight_raw_value'] = null;
+
+            return $validated;
+        }
+
+        if ($existing !== null && array_key_exists('cost_price', $validated)) {
+            $newCost = round((float) $validated['cost_price'], 2);
+            $oldCost = round((float) ($existing->cost_price ?? 0.0), 2);
+            if (abs($newCost - $oldCost) > 0.005) {
+                $validated['base_cost_price'] = null;
+                $validated['supplier_freight_cost'] = null;
+                $validated['supplier_freight_mode'] = null;
+                $validated['supplier_freight_raw_value'] = null;
+            }
+        }
+
+        return $validated;
     }
 
     public function index(Request $request)
@@ -179,8 +265,13 @@ class ProductController extends Controller
         if (empty($request->internal_code)) {
             $validated['internal_code'] = $barcodeService->generateUniqueInternalCode();
         } else {
-            $validated['internal_code'] = str_pad($request->internal_code, 5, '0', STR_PAD_LEFT);
+            $rawCode = trim((string) $request->internal_code);
+            $validated['internal_code'] = ctype_digit($rawCode) && strlen($rawCode) <= 5
+                ? str_pad($rawCode, 5, '0', STR_PAD_LEFT)
+                : $rawCode;
         }
+
+        $validated = $this->normalizeFreightBreakdownPayload($validated, null);
 
         // Si el código de barras está vacío:
         // - Si es producto de balanza (granel), lo dejamos NULO para no interferir con códigos EAN13 de balanza.
@@ -297,13 +388,18 @@ class ProductController extends Controller
             if (empty($request->internal_code)) {
                 $validated['internal_code'] = $product->internal_code;
             } else {
-                $validated['internal_code'] = str_pad((string) $request->internal_code, 5, '0', STR_PAD_LEFT);
+                $rawCode = trim((string) $request->internal_code);
+                $validated['internal_code'] = ctype_digit($rawCode) && strlen($rawCode) <= 5
+                    ? str_pad($rawCode, 5, '0', STR_PAD_LEFT)
+                    : $rawCode;
             }
 
             if (array_key_exists('barcode', $validated) && empty($validated['barcode'])) {
                 $isWeight = $request->has('is_sold_by_weight') ? $request->is_sold_by_weight : $product->is_sold_by_weight;
                 $validated['barcode'] = empty($isWeight) ? $barcodeService->generateInternalEan13($validated['internal_code']) : null;
             }
+
+            $validated = $this->normalizeFreightBreakdownPayload($validated, $product);
 
             // Auditoría de Stock: Guardar valor previo bajo lock antes de actualizar
             $hasLotSchema = BatchStockService::hasLotTrackingSchema();

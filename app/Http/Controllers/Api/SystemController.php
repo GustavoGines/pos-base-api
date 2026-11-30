@@ -28,8 +28,12 @@ class SystemController extends Controller
             return response()->json(['error' => 'Unauthorized'], 403);
         }
 
-        Artisan::call('migrate', ['--force' => true]);
-        BatchStockService::flushSchemaCache();
+        try {
+            Artisan::call('migrate', ['--force' => true]);
+        } finally {
+            BatchStockService::flushSchemaCache();
+            SchemaSafeSoftDeletes::flushSchemaCache();
+        }
 
         return response()->json(['success' => true, 'output' => Artisan::output()]);
     }

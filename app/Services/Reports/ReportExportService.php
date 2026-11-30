@@ -175,6 +175,7 @@ class ReportExportService
             ->selectRaw("
             CASE 
                 WHEN cash_movements.type = 'supplier_payment' THEN 'Pago a Proveedor'
+                WHEN cash_movements.category = 'freight_capitalized' THEN 'Flete / Transporte (Mercadería)'
                 WHEN cash_movements.type = 'withdrawal' THEN
                     CASE
                         WHEN cash_movements.category IS NULL OR TRIM(cash_movements.category) = '' OR cash_movements.category = 'Retiro'
@@ -189,6 +190,7 @@ class ReportExportService
             ->groupBy(DB::raw("
             CASE 
                 WHEN cash_movements.type = 'supplier_payment' THEN 'Pago a Proveedor'
+                WHEN cash_movements.category = 'freight_capitalized' THEN 'Flete / Transporte (Mercadería)'
                 WHEN cash_movements.type = 'withdrawal' THEN
                     CASE
                         WHEN cash_movements.category IS NULL OR TRIM(cash_movements.category) = '' OR cash_movements.category = 'Retiro'

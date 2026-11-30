@@ -109,10 +109,14 @@ class SupplierController extends Controller
 
     public function currentAccount(Supplier $supplier)
     {
+        $prodCols = 'id,name,internal_code,barcode,unit_type,is_sold_by_weight,selling_price,cost_price';
+        if (Product::hasFreightBreakdownColumns()) {
+            $prodCols .= ',base_cost_price,supplier_freight_cost,supplier_freight_mode,supplier_freight_raw_value';
+        }
         $relations = [
             'user:id,name',
             'lastEditor:id,name',
-            'items.product:id,name,internal_code,barcode,unit_type,is_sold_by_weight,selling_price,cost_price',
+            'items.product:'.$prodCols,
         ];
         if (Schema::hasTable('supplier_invoice_audits')) {
             $relations[] = 'audits.user:id,name';

@@ -655,6 +655,13 @@ class SettingController extends Controller
         $settings['demo_mode_active'] = $isDemoActive ? '1' : '0';
         $settings['demo_onboarding_dismissed'] = ($settings['demo_onboarding_dismissed'] ?? '0') === '1' ? '1' : '0';
 
+        // Alinear /api/settings con el valor por defecto visual de Configuración ("IVA Responsable Inscripto"
+        // cuando aún no se persistió tax_condition) y garantizar RI durante el Modo Exploración Demo.
+        $rawTaxCondition = $settings['tax_condition'] ?? null;
+        if ($isDemoActive || $rawTaxCondition === null || trim((string) $rawTaxCondition) === '') {
+            $settings['tax_condition'] = BusinessSetting::ISSUER_TAX_RESPONSABLE_INSCRIPTO;
+        }
+
         $isTrialActive = ($settings['license_is_trial'] ?? '0') === '1';
         $isFreshEmpty = false;
         if ($isTrialActive && ! $isDemoActive) {

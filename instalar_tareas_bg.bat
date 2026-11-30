@@ -90,8 +90,28 @@ if !errorlevel!==0 (
 :: Blindar configuracion de las tareas (permitir en notebooks con bateria, sin limite de 72hs y auto-reinicio cada 1 min si MySQL tarda en arrancar)
 powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference='SilentlyContinue'; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1); Set-ScheduledTask -TaskName 'SistemaPOS_Reverb' -Settings $s | Out-Null; Set-ScheduledTask -TaskName 'SistemaPOS_Queue' -Settings $s | Out-Null; Set-ScheduledTask -TaskName 'SistemaPOS_Schedule' -Settings $s | Out-Null" >nul 2>&1
 
-:: Asegurar que Laragon inicie automaticamente con Windows
-reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" /v "Laragon" /t REG_SZ /d "\"%LARAGON_ROOT%\laragon.exe\"" /f >nul 2>&1
+:: Asegurar que Laragon inicie UNA SOLA VEZ con Windows (unica fuente de verdad: HKLM Run 64-bit)
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" /v "Laragon" /t REG_SZ /d "\"%LARAGON_ROOT%\laragon.exe\"" /f /reg:64 >nul 2>&1
+reg delete "HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run" /v "Laragon" /f >nul 2>&1
+reg delete "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run" /v "Laragon" /f >nul 2>&1
+for /f "delims=" %%S in ('reg query HKU 2^>nul ^| findstr /R /C:"^HKEY_USERS\\S-1-5-21-" ^| findstr /V /I "_Classes"') do (
+    reg delete "%%S\Software\Microsoft\Windows\CurrentVersion\Run" /v "Laragon" /f >nul 2>&1
+)
+
+:: Eliminar accesos directos legados laragon.lnk en Startup global y de todos los perfiles de usuario (evita doble apertura)
+if exist "%ProgramData%\Microsoft\Windows\Start Menu\Programs\StartUp\laragon.lnk" (
+    del /f /q "%ProgramData%\Microsoft\Windows\Start Menu\Programs\StartUp\laragon.lnk" >nul 2>&1
+)
+for /d %%U in ("C:\Users\*") do (
+    if exist "%%~fU\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\laragon.lnk" (
+        del /f /q "%%~fU\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup\laragon.lnk" >nul 2>&1
+    )
+)
+
+:: Sincronizar RunAtStartup=0 y FirstRun=0 en laragon.ini preservando intactas las versiones PHP/MySQL/Apache del cliente
+if exist "%LARAGON_ROOT%\usr\laragon.ini" (
+    powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference='SilentlyContinue'; $p = '%LARAGON_ROOT%\usr\laragon.ini'; $raw = [System.IO.File]::ReadAllText($p); if ($raw -match '(?im)^[ \t]*RunAtStartup[ \t]*=') { $raw = [regex]::Replace($raw, '(?im)^([ \t]*RunAtStartup[ \t]*=)[^\r\n]*', '${1}0') } elseif ($raw -match '(?im)^\[preferences\]\r?\n') { $raw = [regex]::Replace($raw, '(?im)^(\[preferences\]\r?\n)', '${1}RunAtStartup=0' + [Environment]::NewLine) }; if ($raw -match '(?im)^[ \t]*FirstRun[ \t]*=') { $raw = [regex]::Replace($raw, '(?im)^([ \t]*FirstRun[ \t]*=)[^\r\n]*', '${1}0') } elseif ($raw -match '(?im)^\[preferences\]\r?\n') { $raw = [regex]::Replace($raw, '(?im)^(\[preferences\]\r?\n)', '${1}FirstRun=0' + [Environment]::NewLine) }; [System.IO.File]::WriteAllText($p, $raw, (New-Object System.Text.UTF8Encoding($false)))" >nul 2>&1
+)
 
 echo.
 echo Abriendo puerto 8080 en el Firewall de Windows para WebSockets locales...

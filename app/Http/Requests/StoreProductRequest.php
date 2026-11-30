@@ -16,8 +16,11 @@ class StoreProductRequest extends FormRequest
     protected function prepareForValidation(): void
     {
         if ($this->filled('internal_code')) {
+            $rawCode = trim((string) $this->input('internal_code'));
             $this->merge([
-                'internal_code' => str_pad(trim((string) $this->input('internal_code')), 5, '0', STR_PAD_LEFT),
+                'internal_code' => ctype_digit($rawCode) && strlen($rawCode) <= 5
+                    ? str_pad($rawCode, 5, '0', STR_PAD_LEFT)
+                    : $rawCode,
             ]);
         }
 
@@ -61,6 +64,10 @@ class StoreProductRequest extends FormRequest
             'purchase_package_name' => 'nullable|string|max:40',
             'conversion_factor' => 'nullable|numeric|min:0.001|max:100000',
             'cost_price' => 'nullable|numeric|min:0',
+            'base_cost_price' => 'nullable|numeric|min:0',
+            'supplier_freight_cost' => 'nullable|numeric|min:0',
+            'supplier_freight_mode' => 'nullable|string|in:per_unit,total_batch,percent_of_cost,invoice_prorated',
+            'supplier_freight_raw_value' => 'nullable|numeric|min:0',
             'selling_price' => [
                 'numeric',
                 'min:0',

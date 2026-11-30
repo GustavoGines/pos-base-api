@@ -231,6 +231,10 @@ class SalesAnalyticsRepository
 
         $this->applyFiscalFilter($query, $fiscalFilter);
 
+        $freightInCostSql = SaleItem::hasFreightCostColumn()
+            ? 'SUM(CASE WHEN sale_items.unit_freight_cost IS NOT NULL AND sale_items.unit_freight_cost > 0 THEN sale_items.unit_freight_cost * sale_items.quantity ELSE 0 END)'
+            : '0';
+
         $rows = $query->selectRaw("
                 {$periodSql} as period,
                 SUM(sale_items.subtotal)               as total_revenue,
@@ -243,6 +247,7 @@ class SalesAnalyticsRepository
                         ELSE 0
                     END
                 )                                       as total_cost,
+                {$freightInCostSql}                     as total_freight_in_cost,
                 SUM(
                     CASE
                         WHEN sale_items.unit_cost_price IS NOT NULL AND sale_items.unit_cost_price > 0
@@ -271,17 +276,19 @@ class SalesAnalyticsRepository
 
             $grossProfit = round((float) $row->total_profit, 2);
             $totalCost = round((float) $row->total_cost, 2);
+            $totalFreightInCost = round((float) ($row->total_freight_in_cost ?? 0), 2);
             $revenueWithCost = round((float) $row->revenue_with_cost, 2);
 
             $effectiveExpenses = 0.0;
             if ($includeExpenses) {
                 // Buscar gastos operativos (expenses) para este mes
-                // REP-03: Excluir devoluciones automáticas de ventas anuladas ('refund') para no duplicar pérdida
+                // REP-03 + v2.2.1: Excluir devoluciones automáticas ('refund') y fletes ya capitalizados
+                // en el costo de mercadería ('freight_capitalized') para jamás duplicar pérdida.
                 $rawExpenses = DB::table('cash_movements')
                     ->where('type', 'expense')
                     ->where(function ($q) {
                         $q->whereNull('category')
-                            ->orWhere('category', '!=', 'refund');
+                            ->orWhereNotIn('category', ['refund', 'freight_capitalized']);
                     })
                     ->whereNull('deleted_at')
                     ->whereBetween('created_at', [
@@ -309,6 +316,7 @@ class SalesAnalyticsRepository
                 'label' => $date->translatedFormat('M Y'),
                 'total_revenue' => round((float) $row->total_revenue, 2),
                 'total_cost' => $totalCost,
+                'total_freight_in_cost' => $totalFreightInCost,
                 'gross_profit' => $grossProfit,
                 'total_expenses' => $effectiveExpenses,
                 'total_outflows' => round($totalCost + $effectiveExpenses, 2),
@@ -322,6 +330,7 @@ class SalesAnalyticsRepository
 
         $grandRevenue = round((float) $months->sum('total_revenue'), 2);
         $grandCost = round((float) $months->sum('total_cost'), 2);
+        $grandFreightInCost = round((float) $months->sum('total_freight_in_cost'), 2);
         $grandGrossProfit = round((float) $months->sum('gross_profit'), 2);
         $grandExpenses = round((float) $months->sum('total_expenses'), 2);
         $grandOutflows = round($grandCost + $grandExpenses, 2);
@@ -336,6 +345,7 @@ class SalesAnalyticsRepository
             'totals' => [
                 'total_revenue' => $grandRevenue,
                 'total_cost' => $grandCost,
+                'total_freight_in_cost' => $grandFreightInCost,
                 'gross_profit' => $grandGrossProfit,
                 'total_expenses' => $grandExpenses,
                 'total_outflows' => $grandOutflows,
