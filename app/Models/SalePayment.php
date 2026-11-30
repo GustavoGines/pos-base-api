@@ -29,7 +29,7 @@ class SalePayment extends Model
 
     public function paymentMethod(): BelongsTo
     {
-        return $this->belongsTo(PaymentMethod::class);
+        return $this->belongsTo(PaymentMethod::class)->withTrashed();
     }
 
     public function mpTransaction(): BelongsTo

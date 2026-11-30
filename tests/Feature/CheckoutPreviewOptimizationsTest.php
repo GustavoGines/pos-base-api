@@ -9,7 +9,6 @@ use App\DTOs\SaleContextDTO;
 use App\Jobs\SyncProductStockToPlatformsJob;
 use App\Models\BusinessSetting;
 use App\Models\EcommerceIntegration;
-use App\Models\PaymentMethod;
 use App\Models\Product;
 use App\Models\Sale;
 use App\Models\SaleItem;

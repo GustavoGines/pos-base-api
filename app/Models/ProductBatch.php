@@ -71,7 +71,7 @@ class ProductBatch extends Model
 
     public function product(): BelongsTo
     {
-        return $this->belongsTo(Product::class);
+        return $this->belongsTo(Product::class)->withTrashed();
     }
 
     public function supplierInvoice(): BelongsTo
@@ -86,7 +86,7 @@ class ProductBatch extends Model
 
     public function createdBy(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'created_by_user_id');
+        return $this->belongsTo(User::class, 'created_by_user_id')->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function allocations(): HasMany

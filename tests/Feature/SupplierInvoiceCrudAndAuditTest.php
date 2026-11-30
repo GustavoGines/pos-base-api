@@ -27,9 +27,10 @@ class SupplierInvoiceCrudAndAuditTest extends TestCase
 
     private function actingAsSessionUser(User $user): static
     {
-        $token = 'test-session-token-' . uniqid();
+        $token = 'test-session-token-'.uniqid();
         DB::table('users')->where('id', $user->id)->update(['session_token' => $token]);
         $this->withHeader('X-Session-Token', $token);
+
         return $this;
     }
 

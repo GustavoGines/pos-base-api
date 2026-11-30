@@ -394,18 +394,41 @@ class ReportController extends Controller
 
     // ─── Endpoint: Balance Mensual Flexible ──────────────────────────────────
 
+    private function hasExpensesFeatureEnabled(): bool
+    {
+        $hasSettingsConfigured = BusinessSetting::whereIn('key', ['app_plan', 'license_features_dict'])->exists();
+        if (! $hasSettingsConfigured) {
+            return true;
+        }
+
+        return BusinessSetting::isFeatureEnabled('expenses');
+    }
+
     private function getMonthlyBalanceData(string $startMonth, string $endMonth, string $fiscalFilter = 'all')
     {
-        $cacheKey = ReportCacheService::key('balance_monthly', $startMonth, $endMonth, $fiscalFilter);
+        $includeExpenses = $this->hasExpensesFeatureEnabled();
+        $cacheKey = ReportCacheService::key(
+            'balance_monthly',
+            $startMonth,
+            $endMonth,
+            $fiscalFilter,
+            $includeExpenses ? 'exp1' : 'exp0'
+        );
 
-        return ReportCacheService::remember($cacheKey, 900, function () use ($startMonth, $endMonth, $fiscalFilter) {
-            return $this->getMonthlyBalanceDataUncached($startMonth, $endMonth, $fiscalFilter);
+        return ReportCacheService::remember($cacheKey, 900, function () use ($startMonth, $endMonth, $fiscalFilter, $includeExpenses) {
+            return $this->getMonthlyBalanceDataUncached($startMonth, $endMonth, $fiscalFilter, $includeExpenses);
         });
     }
 
-    private function getMonthlyBalanceDataUncached(string $startMonth, string $endMonth, string $fiscalFilter = 'all')
-    {
-        return $this->analyticsRepo->getMonthlyBalance($startMonth, $endMonth, $fiscalFilter);
+    private function getMonthlyBalanceDataUncached(
+        string $startMonth,
+        string $endMonth,
+        string $fiscalFilter = 'all',
+        ?bool $includeExpenses = null
+    ) {
+        $resolvedIncludeExpenses = $includeExpenses ?? $this->hasExpensesFeatureEnabled();
+
+        return $this->analyticsRepo->getMonthlyBalance($startMonth, $endMonth, $fiscalFilter, $resolvedIncludeExpenses);
     }
 
     public function monthlyBalance(Request $request)
@@ -420,6 +443,7 @@ class ReportController extends Controller
             'start_month' => $startMonth,
             'end_month' => $endMonth,
             'fiscal_filter' => $fiscalFilter,
+            'expenses_included' => (bool) ($data['totals']['expenses_included'] ?? true),
             'months' => $data['months'],
             'totals' => $data['totals'],
         ]);
@@ -430,8 +454,9 @@ class ReportController extends Controller
         $startMonth = $request->query('start_month', Carbon::now()->subMonths(5)->format('Y-m'));
         $endMonth = $request->query('end_month', Carbon::now()->format('Y-m'));
         $fiscalFilter = (string) $request->query('fiscal_filter', 'all');
+        $includeExpenses = $this->hasExpensesFeatureEnabled();
 
-        return $this->exportService->exportMonthlyBalanceExcel($startMonth, $endMonth, $fiscalFilter);
+        return $this->exportService->exportMonthlyBalanceExcel($startMonth, $endMonth, $fiscalFilter, $includeExpenses);
     }
 
     public function exportMonthlyBalancePdf(Request $request)
@@ -608,6 +633,10 @@ class ReportController extends Controller
             ->orderBy('voucher_type', 'asc')
             ->orderBy('voucher_number', 'asc')
             ->get();
+
+        if ($invoices->isEmpty() && BusinessSetting::isDemoModeActive()) {
+            return $this->buildDemoVatSalesData($startDate, $endDate, $startBound, $endBound);
+        }
 
         $extractAliquots = function (ElectronicInvoice $inv): array {
             $n21 = 0.0;
@@ -829,6 +858,352 @@ class ReportController extends Controller
             $typeCmp = ((int) ($a['voucher_type'] ?? 0)) <=> ((int) ($b['voucher_type'] ?? 0));
             if ($typeCmp !== 0) {
                 return $typeCmp;
+            }
+
+            return ((int) ($a['voucher_number'] ?? 0)) <=> ((int) ($b['voucher_number'] ?? 0));
+        });
+
+        return [
+            'start_date' => $startDate,
+            'end_date' => $endDate,
+            'summary' => [
+                'total_net' => round($totalNet, 2),
+                'total_iva' => round($totalIva, 2),
+                'total_tributes' => round($totalTributes, 2),
+                'total_exempt' => round($totalExempt, 2),
+                'total_untaxed' => round($totalUntaxed, 2),
+                'total_invoiced' => round($totalInvoiced, 2),
+                'total_credit_notes' => round($totalCreditNotes, 2),
+                'net_fiscal_total' => round($totalInvoiced - $totalCreditNotes, 2),
+                'net_21' => round($totalNet21, 2),
+                'iva_21' => round($totalIva21, 2),
+                'net_105' => round($totalNet105, 2),
+                'iva_105' => round($totalIva105, 2),
+                'net_27' => round($totalNet27, 2),
+                'iva_27' => round($totalIva27, 2),
+                'invoices_count' => $invoicesCount,
+                'credit_notes_count' => $creditNotesCount,
+                'vouchers_count' => count($vouchers),
+            ],
+            'vouchers' => $vouchers,
+        ];
+    }
+
+    /**
+     * Genera comprobantes demostrativos en memoria para Libro IVA Ventas y Posición Mensual
+     * exclusivamente durante el Modo Exploración Demo, a partir de las ventas de muestra reales
+     * sin insertar registros en `electronic_invoices` (preservando intacto el candado fiscal ARCA).
+     */
+    private function buildDemoVatSalesData(string $startDate, string $endDate, Carbon $startBound, Carbon $endBound): array
+    {
+        $sales = DB::table('sales')
+            ->where('status', 'completed')
+            ->whereBetween('created_at', [$startBound, $endBound])
+            ->orderBy('created_at', 'asc')
+            ->orderBy('id', 'asc')
+            ->limit(8)
+            ->get();
+
+        if ($sales->isEmpty()) {
+            return [
+                'start_date' => $startDate,
+                'end_date' => $endDate,
+                'summary' => [
+                    'total_net' => 0.0,
+                    'total_iva' => 0.0,
+                    'total_tributes' => 0.0,
+                    'total_exempt' => 0.0,
+                    'total_untaxed' => 0.0,
+                    'total_invoiced' => 0.0,
+                    'total_credit_notes' => 0.0,
+                    'net_fiscal_total' => 0.0,
+                    'net_21' => 0.0,
+                    'iva_21' => 0.0,
+                    'net_105' => 0.0,
+                    'iva_105' => 0.0,
+                    'net_27' => 0.0,
+                    'iva_27' => 0.0,
+                    'invoices_count' => 0,
+                    'credit_notes_count' => 0,
+                    'vouchers_count' => 0,
+                ],
+                'vouchers' => [],
+            ];
+        }
+
+        $saleIds = $sales->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $itemsBySale = DB::table('sale_items')
+            ->whereIn('sale_id', $saleIds)
+            ->get()
+            ->groupBy('sale_id');
+
+        $customers = DB::table('customers')
+            ->whereNull('deleted_at')
+            ->where('is_internal_account', false)
+            ->orderBy('id', 'asc')
+            ->get();
+
+        $riCustomers = $customers->filter(function ($c): bool {
+            $tc = strtolower((string) ($c->tax_condition ?? ''));
+
+            return str_contains($tc, 'inscripto') || ((int) ($c->document_type ?? 99) === 80 && ! str_contains($tc, 'monotributo'));
+        })->values();
+
+        $otherCustomers = $customers->filter(function ($c): bool {
+            $tc = strtolower((string) ($c->tax_condition ?? ''));
+
+            return ! str_contains($tc, 'inscripto');
+        })->values();
+
+        $rawPos = (int) (BusinessSetting::where('key', 'afip_pto_vta')->value('value') ?? 1);
+        $pointOfSale = $rawPos > 0 ? $rawPos : 1;
+
+        $vouchers = [];
+        $totalNet = 0.0;
+        $totalIva = 0.0;
+        $totalTributes = 0.0;
+        $totalExempt = 0.0;
+        $totalUntaxed = 0.0;
+        $totalInvoiced = 0.0;
+        $totalCreditNotes = 0.0;
+        $totalNet21 = 0.0;
+        $totalIva21 = 0.0;
+        $totalNet105 = 0.0;
+        $totalIva105 = 0.0;
+        $totalNet27 = 0.0;
+        $totalIva27 = 0.0;
+        $invoicesCount = 0;
+        $creditNotesCount = 0;
+
+        $nextNumberA = 1;
+        $nextNumberB = 1;
+        $creditNoteSource = null;
+
+        foreach ($sales as $idx => $sale) {
+            $items = $itemsBySale->get($sale->id, collect());
+            $n21 = 0.0;
+            $i21 = 0.0;
+            $n105 = 0.0;
+            $i105 = 0.0;
+            $n27 = 0.0;
+            $i27 = 0.0;
+            $ex = 0.0;
+
+            foreach ($items as $item) {
+                $rate = (float) ($item->iva_rate ?? 21.0);
+                $sub = (float) ($item->subtotal ?? 0.0);
+                $netItem = $item->net_amount !== null
+                    ? (float) $item->net_amount
+                    : ($rate > 0.01 ? round($sub / (1.0 + ($rate / 100.0)), 2) : $sub);
+                $ivaItem = $item->iva_amount !== null
+                    ? (float) $item->iva_amount
+                    : ($rate > 0.01 ? round($sub - $netItem, 2) : 0.0);
+
+                if (abs($rate - 10.5) < 0.2) {
+                    $n105 += $netItem;
+                    $i105 += $ivaItem;
+                } elseif (abs($rate - 27.0) < 0.2) {
+                    $n27 += $netItem;
+                    $i27 += $ivaItem;
+                } elseif ($rate <= 0.01) {
+                    $ex += $sub;
+                } else {
+                    $n21 += $netItem;
+                    $i21 += $ivaItem;
+                }
+            }
+
+            $extraTaxable = round((float) ($sale->total_surcharge ?? 0.0) + (float) ($sale->shipping_cost ?? 0.0), 2);
+            if ($extraTaxable > 0.009) {
+                $surNet = round($extraTaxable / 1.21, 2);
+                $surIva = round($extraTaxable - $surNet, 2);
+                $n21 += $surNet;
+                $i21 += $surIva;
+            }
+
+            if ($items->isEmpty() && (float) $sale->total > 0) {
+                $gross = (float) $sale->total;
+                $n21 = round($gross / 1.21, 2);
+                $i21 = round($gross - $n21, 2);
+            }
+
+            $n21 = round($n21, 2);
+            $i21 = round($i21, 2);
+            $n105 = round($n105, 2);
+            $i105 = round($i105, 2);
+            $n27 = round($n27, 2);
+            $i27 = round($i27, 2);
+            $ex = round($ex, 2);
+
+            $net = round($n21 + $n105 + $n27, 2);
+            $iva = round($i21 + $i105 + $i27, 2);
+
+            $isFacturaA = in_array($idx, [0, 3, 6], true);
+            if ($isFacturaA) {
+                $letter = 'A';
+                $voucherType = 1;
+                $voucherNumber = $nextNumberA++;
+                $riCust = $riCustomers->isNotEmpty() ? $riCustomers[$idx % $riCustomers->count()] : null;
+                $docType = 80;
+                $docNumber = $riCust && ! empty($riCust->document_number)
+                    ? (string) $riCust->document_number
+                    : '30714589203';
+                $receiverName = $riCust && ! empty($riCust->name)
+                    ? (string) $riCust->name
+                    : 'Constructora y Servicios del Norte S.R.L.';
+                $receiverTaxCondition = 'IVA Responsable Inscripto';
+                $trib = ($idx === 0 && $net > 0) ? round($net * 0.03, 2) : 0.0;
+            } else {
+                $letter = 'B';
+                $voucherType = 6;
+                $voucherNumber = $nextNumberB++;
+                $trib = 0.0;
+                if ($idx % 2 === 1 && $otherCustomers->isNotEmpty()) {
+                    $bCust = $otherCustomers[$idx % $otherCustomers->count()];
+                    $rawDt = (int) ($bCust->document_type ?? 99);
+                    $rawDn = trim((string) ($bCust->document_number ?? ''));
+                    $docType = ($rawDn !== '' && $rawDt !== 99) ? $rawDt : 99;
+                    $docNumber = ($rawDn !== '' && $docType !== 99) ? $rawDn : '0';
+                    $receiverName = (string) ($bCust->name ?: 'Consumidor Final');
+                    $rawTc = strtolower((string) ($bCust->tax_condition ?? ''));
+                    $receiverTaxCondition = str_contains($rawTc, 'monotributo')
+                        ? 'Responsable Monotributo'
+                        : 'Consumidor Final';
+                } else {
+                    $docType = 99;
+                    $docNumber = '0';
+                    $receiverName = 'Consumidor Final';
+                    $receiverTaxCondition = 'Consumidor Final';
+                }
+            }
+
+            $tot = round($net + $iva + $ex + $trib, 2);
+            $issuedAt = Carbon::parse($sale->created_at);
+            $cae = sprintf('74%02d%010d', $pointOfSale % 100, 8192000000 + ((int) $sale->id * 137) + $idx);
+
+            $totalNet += $net;
+            $totalIva += $iva;
+            $totalTributes += $trib;
+            $totalExempt += $ex;
+            $totalInvoiced += $tot;
+            $totalNet21 += $n21;
+            $totalIva21 += $i21;
+            $totalNet105 += $n105;
+            $totalIva105 += $i105;
+            $totalNet27 += $n27;
+            $totalIva27 += $i27;
+            $invoicesCount++;
+
+            $row = [
+                'id' => 900000 + (int) $sale->id,
+                'sale_id' => (int) $sale->id,
+                'kind' => 'invoice',
+                'voucher_type' => $voucherType,
+                'voucher_letter' => $letter,
+                'voucher_label' => "Factura {$letter}",
+                'point_of_sale' => $pointOfSale,
+                'voucher_number' => $voucherNumber,
+                'formatted_number' => sprintf('%05d-%08d', $pointOfSale, $voucherNumber),
+                'cae' => $cae,
+                'issued_at' => $issuedAt->toIso8601String(),
+                'doc_type' => $docType,
+                'doc_number' => $docNumber,
+                'receiver_name' => $receiverName,
+                'receiver_tax_condition' => $receiverTaxCondition,
+                'net_21' => $n21,
+                'iva_21' => $i21,
+                'net_105' => $n105,
+                'iva_105' => $i105,
+                'net_27' => $n27,
+                'iva_27' => $i27,
+                'net_amount' => $net,
+                'iva_amount' => $iva,
+                'tribute_amount' => $trib,
+                'exempt_amount' => $ex,
+                'untaxed_amount' => 0.0,
+                'total_amount' => $tot,
+            ];
+
+            $vouchers[] = $row;
+            if ($idx === 1) {
+                $creditNoteSource = $row;
+            }
+        }
+
+        if ($creditNoteSource !== null && $sales->count() >= 3) {
+            $ncIssuedAt = Carbon::parse($creditNoteSource['issued_at'])->addMinutes(25);
+            $latestAllowed = now()->subMinutes(5);
+            if ($ncIssuedAt->greaterThan($latestAllowed)) {
+                $ncIssuedAt = $latestAllowed->copy();
+            }
+            if ($ncIssuedAt->greaterThan($endBound)) {
+                $ncIssuedAt = $endBound->copy();
+            }
+            if ($ncIssuedAt->lessThan($startBound)) {
+                $ncIssuedAt = $startBound->copy();
+            }
+
+            $ncNet21 = (float) $creditNoteSource['net_21'];
+            $ncIva21 = (float) $creditNoteSource['iva_21'];
+            $ncNet105 = (float) $creditNoteSource['net_105'];
+            $ncIva105 = (float) $creditNoteSource['iva_105'];
+            $ncNet27 = (float) $creditNoteSource['net_27'];
+            $ncIva27 = (float) $creditNoteSource['iva_27'];
+            $ncNet = (float) $creditNoteSource['net_amount'];
+            $ncIva = (float) $creditNoteSource['iva_amount'];
+            $ncTrib = (float) $creditNoteSource['tribute_amount'];
+            $ncEx = (float) $creditNoteSource['exempt_amount'];
+            $ncTot = (float) $creditNoteSource['total_amount'];
+
+            $totalNet -= $ncNet;
+            $totalIva -= $ncIva;
+            $totalTributes -= $ncTrib;
+            $totalExempt -= $ncEx;
+            $totalCreditNotes += $ncTot;
+            $totalNet21 -= $ncNet21;
+            $totalIva21 -= $ncIva21;
+            $totalNet105 -= $ncNet105;
+            $totalIva105 -= $ncIva105;
+            $totalNet27 -= $ncNet27;
+            $totalIva27 -= $ncIva27;
+            $creditNotesCount++;
+
+            $vouchers[] = [
+                'id' => (int) $creditNoteSource['id'],
+                'sale_id' => (int) $creditNoteSource['sale_id'],
+                'kind' => 'credit_note',
+                'voucher_type' => 8,
+                'voucher_letter' => 'B',
+                'voucher_label' => 'Nota de Crédito B',
+                'point_of_sale' => $pointOfSale,
+                'voucher_number' => 1,
+                'formatted_number' => sprintf('%05d-%08d', $pointOfSale, 1),
+                'cae' => sprintf('74%02d%010d', $pointOfSale % 100, 8299000001 + (int) $creditNoteSource['sale_id']),
+                'issued_at' => $ncIssuedAt->toIso8601String(),
+                'doc_type' => $creditNoteSource['doc_type'],
+                'doc_number' => $creditNoteSource['doc_number'],
+                'receiver_name' => $creditNoteSource['receiver_name'],
+                'receiver_tax_condition' => $creditNoteSource['receiver_tax_condition'],
+                'net_21' => round(-$ncNet21, 2),
+                'iva_21' => round(-$ncIva21, 2),
+                'net_105' => round(-$ncNet105, 2),
+                'iva_105' => round(-$ncIva105, 2),
+                'net_27' => round(-$ncNet27, 2),
+                'iva_27' => round(-$ncIva27, 2),
+                'net_amount' => round(-$ncNet, 2),
+                'iva_amount' => round(-$ncIva, 2),
+                'tribute_amount' => round(-$ncTrib, 2),
+                'exempt_amount' => round(-$ncEx, 2),
+                'untaxed_amount' => 0.0,
+                'total_amount' => round(-$ncTot, 2),
+            ];
+        }
+
+        usort($vouchers, function (array $a, array $b): int {
+            $tsA = ! empty($a['issued_at']) ? Carbon::parse($a['issued_at'])->getTimestamp() : 0;
+            $tsB = ! empty($b['issued_at']) ? Carbon::parse($b['issued_at'])->getTimestamp() : 0;
+            if ($tsA !== $tsB) {
+                return $tsA <=> $tsB;
             }
 
             return ((int) ($a['voucher_number'] ?? 0)) <=> ((int) ($b['voucher_number'] ?? 0));

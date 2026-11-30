@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use App\Models\Product;
 use App\Models\ProductBatch;
 use App\Models\Sale;
@@ -70,6 +71,7 @@ class BatchStockService
     {
         self::$lotTrackingSchemaCache = null;
         self::$productionRecipeSchemaCache = null;
+        SchemaSafeSoftDeletes::flushSchemaCache();
     }
 
     /**

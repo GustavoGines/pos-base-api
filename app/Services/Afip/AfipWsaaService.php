@@ -46,6 +46,7 @@ class AfipWsaaService
             if (file_exists($candidate)) {
                 putenv("OPENSSL_CONF={$candidate}");
                 $_ENV['OPENSSL_CONF'] = $candidate;
+
                 return;
             }
         }

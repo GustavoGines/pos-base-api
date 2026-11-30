@@ -145,7 +145,7 @@ class RubroCrudTest extends TestCase
         $response = $this->deleteJson("/api/catalog/rubros/{$rubro->id}");
 
         $response->assertStatus(200);
-        $this->assertDatabaseMissing('rubros', ['id' => $rubro->id]);
+        $this->assertSoftDeleted('rubros', ['id' => $rubro->id]);
     }
 
     public function test_validation_store_and_update_rubro(): void

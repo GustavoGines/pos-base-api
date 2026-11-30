@@ -334,7 +334,7 @@ class Fase3AuditRegressionTest extends TestCase
 
     public function test_f3_caja_01_and_fn_f3_02_multi_register_cash_movements_respect_explicit_cash_shift_id(): void
     {
-        \App\Models\BusinessSetting::updateOrCreate(
+        BusinessSetting::updateOrCreate(
             ['key' => 'license_features_dict'],
             ['value' => json_encode(['expenses' => true, 'multi_caja' => true])]
         );
@@ -987,7 +987,7 @@ class Fase3AuditRegressionTest extends TestCase
      */
     public function test_bloque4_rep01_to_rep11_legacy_cash_movements_shift_collections_refund_exclusion_and_vat_sales(): void
     {
-        \App\Models\BusinessSetting::updateOrCreate(
+        BusinessSetting::updateOrCreate(
             ['key' => 'license_features_dict'],
             ['value' => json_encode(['expenses' => true, 'current_accounts' => true])]
         );

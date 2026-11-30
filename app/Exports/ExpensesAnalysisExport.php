@@ -65,8 +65,13 @@ class ExpensesAnalysisExport implements FromCollection, WithCustomStartCell, Wit
                 'cash' => 'cash',
                 'transferencia' => 'transfer',
                 'transfer' => 'transfer',
+                'tarjeta' => 'card',
+                'card' => 'card',
                 'cheque' => 'check',
                 'check' => 'check',
+                'fondos_propios' => 'owner_funds',
+                'bolsillo' => 'owner_funds',
+                'owner_funds' => 'owner_funds',
             ];
             $this->paymentMethod = $map[$normalized] ?? $paymentMethod;
         } else {
@@ -88,13 +93,15 @@ class ExpensesAnalysisExport implements FromCollection, WithCustomStartCell, Wit
             $types[] = 'withdrawal';
         }
 
+        $excludedCategories = $this->includeSuppliers ? ['refund'] : ['refund', 'freight_capitalized'];
+
         $query = DB::table('cash_movements')
             ->leftJoin('expense_categories', 'cash_movements.expense_category_id', '=', 'expense_categories.id')
             ->leftJoin('cash_shifts', 'cash_movements.cash_shift_id', '=', 'cash_shifts.id')
             ->whereIn('cash_movements.type', $types)
-            ->where(function ($q) {
+            ->where(function ($q) use ($excludedCategories) {
                 $q->whereNull('cash_movements.category')
-                    ->orWhere('cash_movements.category', '!=', 'refund');
+                    ->orWhereNotIn('cash_movements.category', $excludedCategories);
             })
             ->whereNull('cash_movements.deleted_at')
             ->whereBetween('cash_movements.created_at', [
@@ -107,7 +114,14 @@ class ExpensesAnalysisExport implements FromCollection, WithCustomStartCell, Wit
         }
 
         if ($this->paymentMethod !== null) {
-            $query->where('cash_movements.payment_method', $this->paymentMethod);
+            if ($this->paymentMethod === 'owner_funds') {
+                $query->where(function ($q) {
+                    $q->where('cash_movements.funding_source', 'owner_funds')
+                        ->orWhere('cash_movements.payment_method', 'owner_funds');
+                });
+            } else {
+                $query->where('cash_movements.payment_method', $this->paymentMethod);
+            }
         }
 
         if ($this->minAmount !== null && $this->minAmount > 0) {
@@ -118,6 +132,7 @@ class ExpensesAnalysisExport implements FromCollection, WithCustomStartCell, Wit
             ->selectRaw("
                 CASE 
                     WHEN cash_movements.type = 'supplier_payment' THEN 'Pago a Proveedor'
+                    WHEN cash_movements.category = 'freight_capitalized' THEN 'Flete / Transporte (Mercadería)'
                     WHEN cash_movements.type = 'withdrawal' THEN
                         CASE
                             WHEN cash_movements.category IS NULL OR TRIM(cash_movements.category) = '' OR cash_movements.category = 'Retiro'
@@ -132,6 +147,7 @@ class ExpensesAnalysisExport implements FromCollection, WithCustomStartCell, Wit
             ->groupBy(DB::raw("
                 CASE 
                     WHEN cash_movements.type = 'supplier_payment' THEN 'Pago a Proveedor'
+                    WHEN cash_movements.category = 'freight_capitalized' THEN 'Flete / Transporte (Mercadería)'
                     WHEN cash_movements.type = 'withdrawal' THEN
                         CASE
                             WHEN cash_movements.category IS NULL OR TRIM(cash_movements.category) = '' OR cash_movements.category = 'Retiro'

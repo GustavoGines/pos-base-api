@@ -2,8 +2,9 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 class StoreProductRequest extends FormRequest
 {
@@ -15,8 +16,11 @@ class StoreProductRequest extends FormRequest
     protected function prepareForValidation(): void
     {
         if ($this->filled('internal_code')) {
+            $rawCode = trim((string) $this->input('internal_code'));
             $this->merge([
-                'internal_code' => str_pad(trim((string) $this->input('internal_code')), 5, '0', STR_PAD_LEFT),
+                'internal_code' => ctype_digit($rawCode) && strlen($rawCode) <= 5
+                    ? str_pad($rawCode, 5, '0', STR_PAD_LEFT)
+                    : $rawCode,
             ]);
         }
 
@@ -47,12 +51,12 @@ class StoreProductRequest extends FormRequest
                 'required',
                 'string',
                 'max:255',
-                Rule::unique('products')->whereNull('deleted_at'),
+                SchemaSafeSoftDeletes::uniqueNotDeleted('products', 'name'),
             ],
             'barcode' => [
                 'nullable',
                 'string',
-                Rule::unique('products')->whereNull('deleted_at'),
+                SchemaSafeSoftDeletes::uniqueNotDeleted('products', 'barcode'),
             ],
             'supplier_sku' => 'nullable|string|max:64',
             'storage_location' => 'nullable|string|max:120',
@@ -60,6 +64,10 @@ class StoreProductRequest extends FormRequest
             'purchase_package_name' => 'nullable|string|max:40',
             'conversion_factor' => 'nullable|numeric|min:0.001|max:100000',
             'cost_price' => 'nullable|numeric|min:0',
+            'base_cost_price' => 'nullable|numeric|min:0',
+            'supplier_freight_cost' => 'nullable|numeric|min:0',
+            'supplier_freight_mode' => 'nullable|string|in:per_unit,total_batch,percent_of_cost,invoice_prorated',
+            'supplier_freight_raw_value' => 'nullable|numeric|min:0',
             'selling_price' => [
                 'numeric',
                 'min:0',
@@ -104,17 +112,17 @@ class StoreProductRequest extends FormRequest
             'has_production_recipe' => 'boolean',
             'recipe_yield_quantity' => 'nullable|numeric|min:0.001',
             'recipe_ingredients' => 'nullable|array',
-            'recipe_ingredients.*.id' => 'required_with:recipe_ingredients|integer|exists:products,id',
+            'recipe_ingredients.*.id' => ['required_with:recipe_ingredients', 'integer', SchemaSafeSoftDeletes::existsNotDeleted('products', 'id')],
             'recipe_ingredients.*.quantity' => 'required_with:recipe_ingredients|numeric|min:0.001',
             'recipe_ingredients.*.waste_pct' => 'nullable|numeric|min:0|max:95',
             'initial_batch_code' => 'nullable|string|max:64',
-            'category_id' => ['nullable', 'integer', 'exists:categories,id'],
-            'brand_id' => 'nullable|exists:brands,id',
-            'supplier_id' => ['nullable', Rule::exists('suppliers', 'id')->whereNull('deleted_at')],
+            'category_id' => ['nullable', 'integer', SchemaSafeSoftDeletes::existsNotDeleted('categories', 'id')],
+            'brand_id' => ['nullable', SchemaSafeSoftDeletes::existsNotDeleted('brands', 'id')],
+            'supplier_id' => ['nullable', SchemaSafeSoftDeletes::existsNotDeleted('suppliers', 'id')],
             'is_combo' => 'boolean',
             'is_service' => 'boolean',
             'combo_ingredients' => 'nullable|array|required_if:is_combo,true',
-            'combo_ingredients.*.id' => 'required_with:combo_ingredients|exists:products,id',
+            'combo_ingredients.*.id' => ['required_with:combo_ingredients', SchemaSafeSoftDeletes::existsNotDeleted('products', 'id')],
             'combo_ingredients.*.quantity' => 'required_with:combo_ingredients|numeric|min:0.001',
             'price_tiers' => 'nullable|array',
             'price_tiers.*.min_quantity' => 'required_with:price_tiers|numeric|min:1',
@@ -122,7 +130,7 @@ class StoreProductRequest extends FormRequest
             'internal_code' => [
                 'nullable',
                 'string',
-                Rule::unique('products', 'internal_code')->whereNull('deleted_at'),
+                SchemaSafeSoftDeletes::uniqueNotDeleted('products', 'internal_code'),
             ],
         ];
     }
@@ -141,9 +149,9 @@ class StoreProductRequest extends FormRequest
         ];
     }
 
-    public function withValidator(\Illuminate\Validation\Validator $validator): void
+    public function withValidator(Validator $validator): void
     {
-        $validator->after(function (\Illuminate\Validation\Validator $validator) {
+        $validator->after(function (Validator $validator) {
             $rawConfig = $this->input('calc_config');
             if (
                 is_array($rawConfig)

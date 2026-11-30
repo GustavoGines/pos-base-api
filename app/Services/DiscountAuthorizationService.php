@@ -6,6 +6,7 @@ use App\Constants\Permissions;
 use App\Models\BusinessSetting;
 use App\Models\Offer;
 use App\Models\Product;
+use App\Models\Quote;
 use App\Models\Sale;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
@@ -37,7 +38,8 @@ class DiscountAuthorizationService
                 ->first();
         }
         if (! $user && $request->input('user_id')) {
-            $user = User::withoutGlobalScope('visible')->find($request->input('user_id'));
+            $user = User::withoutGlobalScope('visible')
+                ->find($request->input('user_id'));
         }
 
         if ($user && ($user->isAdmin() || $user->hasPermission('all') || $user->hasPermission(Permissions::APPLY_DISCOUNTS))) {
@@ -70,7 +72,7 @@ class DiscountAuthorizationService
 
         $quoteId = $request->input('quote_id');
         if ($quoteId && is_numeric($quoteId)) {
-            $quote = \App\Models\Quote::with('items')->find((int) $quoteId);
+            $quote = Quote::with('items')->find((int) $quoteId);
             if ($quote) {
                 foreach ($quote->items as $quoteItem) {
                     if (! $quoteItem->product_id) {

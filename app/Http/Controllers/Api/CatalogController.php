@@ -8,12 +8,15 @@ use App\Http\Requests\Catalog\BulkPriceUpdateRequest;
 use App\Http\Requests\Catalog\BulkUpdateProductsRequest;
 use App\Http\Requests\Catalog\ImportCatalogRequest;
 use App\Jobs\ImportCatalogJob;
+use App\Jobs\SyncProductStockToPlatformsJob;
 use App\Models\BulkPriceHistory;
 use App\Models\BulkPriceHistoryItem;
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use App\Models\Product;
 use App\Services\Catalog\CatalogExportService;
 use App\Services\Catalog\CatalogImportService;
 use App\Services\ReportCacheService;
+use App\Services\TrashService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -23,13 +26,24 @@ class CatalogController extends Controller
     public function bulkDelete(BulkDeleteProductsRequest $request)
     {
         $validated = $request->validated();
+        $ids = array_values(array_unique(array_map('intval', $validated['product_ids'])));
+        $actorId = TrashService::resolveActorId($request);
 
-        $count = DB::transaction(function () use ($validated) {
-            return Product::whereIn('id', $validated['product_ids'])->delete();
+        $count = DB::transaction(function () use ($ids, $actorId) {
+            if ($actorId !== null && SchemaSafeSoftDeletes::tableHasDeletedById('products')) {
+                Product::whereIn('id', $ids)->update(['deleted_by_id' => $actorId]);
+            }
+
+            return Product::whereIn('id', $ids)->delete();
         });
 
+        ReportCacheService::flush();
+        if (! empty($ids)) {
+            SyncProductStockToPlatformsJob::dispatchForProducts($ids);
+        }
+
         return response()->json([
-            'message' => "Se eliminaron exitosamente {$count} productos.",
+            'message' => "Se enviaron exitosamente {$count} productos a la papelera.",
             'deleted_count' => $count,
         ]);
     }
@@ -96,9 +110,13 @@ class CatalogController extends Controller
     }
 
     // Método auxiliar para construir la consulta base de filtros
-    private function _buildBulkPriceQuery($validated)
+    private function _buildBulkPriceQuery($validated, ?string $targetField = null)
     {
         $query = Product::query();
+
+        if ($targetField === 'cost_price') {
+            $query->where('is_combo', false)->where('is_service', false);
+        }
 
         if (! empty($validated['product_ids'])) {
             $query->whereIn('id', $validated['product_ids']);
@@ -148,15 +166,16 @@ class CatalogController extends Controller
             ], 403);
         }
 
-        $query = $this->_buildBulkPriceQuery($validated);
-        $totalCount = $query->count();
-
         $roundingRule = $request->input('rounding_rule', 'none');
         $targetField = $request->input('target_field', 'selling_price');
 
+        $query = $this->_buildBulkPriceQuery($validated, $targetField);
+        $totalCount = $query->count();
+
+        $effectiveRounding = $targetField === 'cost_price' ? 'none' : $roundingRule;
         $priceExpression = $this->_getNewPriceExpression(
             $validated['percentage'],
-            $roundingRule,
+            $effectiveRounding,
             $targetField === 'cost_price' ? 'cost_price' : 'selling_price'
         );
 
@@ -223,8 +242,19 @@ class CatalogController extends Controller
         $updatesCost = $targetField === 'cost_price' || $targetField === 'cost_and_selling_price';
 
         $count = DB::transaction(function () use ($validated, $roundingRule, $targetField, $updatesSelling, $updatesCost) {
-            $products = $this->_buildBulkPriceQuery($validated)
-                ->select('id', 'cost_price', 'selling_price')
+            $hasFreightCols = Product::hasFreightBreakdownColumns();
+            $selectCols = ['id', 'cost_price', 'selling_price', 'is_combo', 'is_service'];
+            if ($hasFreightCols) {
+                $selectCols = array_merge($selectCols, [
+                    'base_cost_price',
+                    'supplier_freight_cost',
+                    'supplier_freight_mode',
+                    'supplier_freight_raw_value',
+                ]);
+            }
+
+            $products = $this->_buildBulkPriceQuery($validated, $targetField)
+                ->select($selectCols)
                 ->orderBy('id', 'asc')
                 ->lockForUpdate()
                 ->get();
@@ -243,6 +273,7 @@ class CatalogController extends Controller
             ]);
 
             $historyItems = [];
+            $breakdownUpdates = [];
             $multiplier = 1 + ($validated['percentage'] / 100);
 
             foreach ($products as $p) {
@@ -250,9 +281,24 @@ class CatalogController extends Controller
                 $oldSelling = round((float) ($p->selling_price ?? 0), 2);
                 $newCostPrice = $oldCost;
                 $newSellingPrice = $oldSelling;
+                $canScaleCost = $updatesCost && ! $p->is_combo && ! $p->is_service;
 
-                if ($updatesCost) {
+                if ($canScaleCost) {
                     $newCostPrice = round($oldCost * $multiplier, 2);
+                    if ($hasFreightCols && $p->base_cost_price !== null && $p->supplier_freight_cost !== null && (float) $p->supplier_freight_cost > 0.004) {
+                        $newBase = round(((float) $p->base_cost_price) * $multiplier, 2);
+                        $newFreight = max(0.0, round($newCostPrice - $newBase, 2));
+                        $newRaw = ($p->supplier_freight_mode === 'percent_of_cost' && $p->supplier_freight_raw_value !== null)
+                            ? round((float) $p->supplier_freight_raw_value, 2)
+                            : ($p->supplier_freight_raw_value !== null
+                                ? round(((float) $p->supplier_freight_raw_value) * $multiplier, 2)
+                                : $newFreight);
+                        $breakdownUpdates[(int) $p->id] = [
+                            'base_cost_price' => $newBase,
+                            'supplier_freight_cost' => $newFreight,
+                            'supplier_freight_raw_value' => $newRaw,
+                        ];
+                    }
                 }
                 if ($updatesSelling) {
                     $raw = $oldSelling * $multiplier;
@@ -315,6 +361,12 @@ class CatalogController extends Controller
                     $placeholders = implode(',', array_fill(0, count($ids), '?'));
                     $params = array_merge($params, $ids);
                     DB::statement('UPDATE products SET '.implode(', ', $setClauses)." WHERE id IN ({$placeholders})", $params);
+                }
+            }
+
+            if ($hasFreightCols && ! empty($breakdownUpdates)) {
+                foreach ($breakdownUpdates as $pid => $bd) {
+                    DB::table('products')->where('id', $pid)->update($bd);
                 }
             }
 
@@ -399,8 +451,19 @@ class CatalogController extends Controller
                     return;
                 }
 
+                $hasFreightCols = Product::hasFreightBreakdownColumns();
+                $revertCols = ['id', 'cost_price', 'selling_price'];
+                if ($hasFreightCols) {
+                    $revertCols = array_merge($revertCols, [
+                        'base_cost_price',
+                        'supplier_freight_cost',
+                        'supplier_freight_mode',
+                        'supplier_freight_raw_value',
+                    ]);
+                }
+
                 $lockedProducts = Product::whereIn('id', $chunkProductIds)
-                    ->select('id', 'cost_price', 'selling_price')
+                    ->select($revertCols)
                     ->orderBy('id', 'asc')
                     ->lockForUpdate()
                     ->get()
@@ -411,6 +474,7 @@ class CatalogController extends Controller
                 $sellingBindings = [];
                 $costCases = [];
                 $costBindings = [];
+                $revertBreakdowns = [];
 
                 foreach ($chunk as $item) {
                     $pid = (int) $item->product_id;
@@ -446,6 +510,27 @@ class CatalogController extends Controller
                         $costCases[] = 'WHEN ? THEN ?';
                         $costBindings[] = $pid;
                         $costBindings[] = $item->old_cost_price;
+
+                        if ($hasFreightCols
+                            && $currentProduct->base_cost_price !== null
+                            && $currentProduct->supplier_freight_cost !== null
+                            && (float) $item->new_cost_price > 0.004
+                            && (float) $item->old_cost_price > 0.004
+                        ) {
+                            $ratio = ((float) $item->old_cost_price) / ((float) $item->new_cost_price);
+                            $oldBase = round(((float) $currentProduct->base_cost_price) * $ratio, 2);
+                            $oldFreight = max(0.0, round(((float) $item->old_cost_price) - $oldBase, 2));
+                            $oldRaw = ($currentProduct->supplier_freight_mode === 'percent_of_cost' && $currentProduct->supplier_freight_raw_value !== null)
+                                ? round((float) $currentProduct->supplier_freight_raw_value, 2)
+                                : ($currentProduct->supplier_freight_raw_value !== null
+                                    ? round(((float) $currentProduct->supplier_freight_raw_value) * $ratio, 2)
+                                    : $oldFreight);
+                            $revertBreakdowns[$pid] = [
+                                'base_cost_price' => $oldBase,
+                                'supplier_freight_cost' => $oldFreight,
+                                'supplier_freight_raw_value' => $oldRaw,
+                            ];
+                        }
                     }
                 }
 
@@ -479,6 +564,12 @@ class CatalogController extends Controller
                 $sql = 'UPDATE products SET '.implode(', ', $setClauses)." WHERE id IN ({$placeholders})";
 
                 DB::statement($sql, $params);
+
+                if ($hasFreightCols && ! empty($revertBreakdowns)) {
+                    foreach ($revertBreakdowns as $pid => $bd) {
+                        DB::table('products')->where('id', $pid)->update($bd);
+                    }
+                }
             });
 
             if ($revertedCount === 0 && $skippedCount > 0) {
@@ -541,6 +632,7 @@ class CatalogController extends Controller
             $options = [
                 'default_supplier_id' => $request->input('default_supplier_id'),
                 'default_margin_percent' => $request->input('default_margin_percent'),
+                'freight_percent' => $request->input('freight_percent'),
             ];
 
             if ($request->boolean('async')) {

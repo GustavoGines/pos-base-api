@@ -76,7 +76,15 @@ class PaymentMethodSeeder extends Seeder
         ];
 
         foreach ($methods as $method) {
-            PaymentMethod::firstOrCreate(['code' => $method['code']], $method);
+            $existing = PaymentMethod::withTrashed()->where('code', $method['code'])->first();
+            if ($existing) {
+                if ($existing->trashed()) {
+                    $existing->restore();
+                    $existing->update(['is_active' => true]);
+                }
+            } else {
+                PaymentMethod::create($method);
+            }
         }
     }
 }

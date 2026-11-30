@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\BatchStockService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -29,7 +30,7 @@ class StockMovement extends Model
     protected static function booted(): void
     {
         static::saving(function (StockMovement $movement) {
-            if (! \App\Services\BatchStockService::hasLotTrackingSchema()) {
+            if (! BatchStockService::hasLotTrackingSchema()) {
                 unset(
                     $movement->attributes['batch_id'],
                     $movement->attributes['unit_cost']
@@ -43,22 +44,22 @@ class StockMovement extends Model
 
     public function product(): BelongsTo
     {
-        return $this->belongsTo(Product::class);
+        return $this->belongsTo(Product::class)->withTrashed();
     }
 
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class)->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function authorizedByAdmin(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'authorized_by_admin_id');
+        return $this->belongsTo(User::class, 'authorized_by_admin_id')->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function supplierInvoice(): BelongsTo
     {
-        return $this->belongsTo(SupplierInvoice::class);
+        return $this->belongsTo(SupplierInvoice::class)->withTrashed();
     }
 
     public function batch(): BelongsTo

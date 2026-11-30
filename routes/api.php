@@ -136,12 +136,13 @@ Route::middleware(['session.validate', 'license.active'])->group(function () {
     Route::post('/system/restore', [SystemController::class, 'restoreBackup'])
         ->middleware('permission.or.pin:'.Permissions::MANAGE_SETTINGS);
 
-    // ── Modo Exploración con Datos de Ejemplo (Demos 15 días) ──────────
+    // ── Modo Exploración con Datos de Ejemplo (Licencias en Prueba) ─────
     Route::prefix('system/demo')->group(function () {
         Route::get('/status', [DemoEnvironmentController::class, 'status']);
         Route::post('/seed', [DemoEnvironmentController::class, 'seed'])->middleware('throttle:10,1');
         Route::post('/dismiss-onboarding', [DemoEnvironmentController::class, 'dismissOnboarding'])->middleware('throttle:10,1');
         Route::post('/reset', [DemoEnvironmentController::class, 'reset'])->middleware('throttle:10,1');
+        Route::post('/prepare-clean-trial', [DemoEnvironmentController::class, 'prepareCleanTrial'])->middleware('throttle:10,1');
     });
     Route::middleware(['feature:ecommerce_sync'])->group(function () {
         Route::apiResource('ecommerce/integrations', EcommerceIntegrationController::class)
@@ -364,14 +365,20 @@ Route::middleware(['session.validate', 'license.active'])->group(function () {
     // ── Métodos de pago y papelera ───────────────────────────────────
     Route::apiResource('payment-methods', PaymentMethodController::class)->except(['index'])
         ->middleware('permission.or.pin:'.Permissions::MANAGE_SETTINGS);
-    Route::prefix('trash')->group(function () {
-        Route::get('/{model}', [TrashController::class, 'index'])
-            ->middleware('permission.or.pin:'.Permissions::MANAGE_TRASH);
-        Route::post('/{model}/{id}/restore', [TrashController::class, 'restore'])
-            ->middleware('permission.or.pin:'.Permissions::MANAGE_TRASH);
-        Route::delete('/{model}/{id}/force', [TrashController::class, 'forceDelete'])
-            ->middleware('permission.or.pin:'.Permissions::MANAGE_TRASH);
-    });
+    Route::prefix('trash')
+        ->middleware('permission.or.pin:'.Permissions::MANAGE_TRASH)
+        ->group(function () {
+            Route::get('/summary', [TrashController::class, 'summary']);
+            Route::post('/restore-all', [TrashController::class, 'restoreAll']);
+            Route::post('/empty', [TrashController::class, 'empty']);
+            Route::get('/{model}', [TrashController::class, 'index']);
+            Route::post('/{model}/bulk-restore', [TrashController::class, 'bulkRestore']);
+            Route::post('/{model}/bulk-force-delete', [TrashController::class, 'bulkForceDelete']);
+            Route::post('/{model}/{id}/restore', [TrashController::class, 'restore'])
+                ->where(['id' => '[0-9]+']);
+            Route::delete('/{model}/{id}/force', [TrashController::class, 'forceDelete'])
+                ->where(['id' => '[0-9]+']);
+        });
 
     // ── Auditoría (Kardex) ───────────────────────────────────────────
     Route::prefix('audit')->group(function () {

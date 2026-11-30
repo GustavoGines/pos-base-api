@@ -12,7 +12,6 @@ use App\Models\CashMovement;
 use App\Models\CashRegister;
 use App\Models\CashShift;
 use App\Models\Customer;
-use App\Models\DeliveryNote;
 use App\Models\EcommerceIntegration;
 use App\Models\EcommerceProductMapping;
 use App\Models\ElectronicInvoice;
@@ -229,7 +228,7 @@ class Fase1BackendAuditRegressionTest extends TestCase
 
     public function test_b05_multicaja_cash_movement_destroy_allows_deleting_from_older_open_shift(): void
     {
-        \App\Models\BusinessSetting::updateOrCreate(
+        BusinessSetting::updateOrCreate(
             ['key' => 'license_features_dict'],
             ['value' => json_encode(['expenses' => true, 'multi_caja' => true])]
         );

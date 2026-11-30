@@ -3,8 +3,11 @@
 namespace Tests\Feature;
 
 use App\Models\BusinessSetting;
+use App\Models\CashMovement;
+use App\Models\Product;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 class ShowcaseFeatureGatingReportsTest extends TestCase
@@ -158,11 +161,11 @@ class ShowcaseFeatureGatingReportsTest extends TestCase
     public function test_basic_plan_blocks_cash_movements_and_delivery_notes_while_allowing_close_shift_and_sale_void(): void
     {
         $this->configureBasicLicense();
-        $this->admin->update(['pin' => \Illuminate\Support\Facades\Hash::make('1234')]);
+        $this->admin->update(['pin' => Hash::make('1234')]);
 
         $shift = $this->crearTurnoAbierto(1000.00, $this->admin);
         $cashMethod = $this->crearMetodoEfectivo();
-        $product = \App\Models\Product::create([
+        $product = Product::create([
             'name' => 'Producto Básico Test',
             'internal_code' => 'BAS-001',
             'cost_price' => 50,
@@ -252,5 +255,86 @@ class ShowcaseFeatureGatingReportsTest extends TestCase
             ->assertStatus(403)
             ->assertJsonPath('error_code', 'FEATURE_NOT_LICENSED')
             ->assertJsonPath('required', 'expenses');
+    }
+
+    public function test_monthly_balance_segments_basic_gross_profit_vs_premium_operating_expenses_without_cache_collision(): void
+    {
+        $shift = $this->crearTurnoAbierto(1000.00, $this->admin);
+        $cashMethod = $this->crearMetodoEfectivo();
+        $product = Product::create([
+            'name' => 'Taladro Percutor',
+            'internal_code' => 'FER-900',
+            'cost_price' => 600,
+            'selling_price' => 1000,
+            'stock' => 10,
+        ]);
+
+        $this->configurePremiumLicense();
+        $this->postJson('/api/pos/sales', [
+            'cash_shift_id' => $shift->id,
+            'total' => 2000,
+            'total_surcharge' => 0,
+            'items' => [
+                [
+                    'product_id' => $product->id,
+                    'quantity' => 2,
+                    'unit_price' => 1000,
+                    'subtotal' => 2000,
+                ],
+            ],
+            'payments' => [
+                [
+                    'payment_method_id' => $cashMethod->id,
+                    'base_amount' => 2000,
+                    'surcharge_amount' => 0,
+                    'total_amount' => 2000,
+                ],
+            ],
+        ])->assertCreated();
+
+        CashMovement::create([
+            'cash_shift_id' => $shift->id,
+            'user_id' => $this->admin->id,
+            'amount' => 300,
+            'payment_method' => 'cash',
+            'funding_source' => 'cash_register',
+            'type' => 'expense',
+            'category' => 'Servicios',
+            'description' => 'Factura de luz local',
+        ]);
+
+        $ym = now()->format('Y-m');
+
+        // 1. En Plan Básico (expenses = false): muestra Ganancia Bruta Real sin descontar gastos operativos
+        $this->configureBasicLicense();
+        $basicRes = $this->getJson("/api/reports/monthly-balance?start_month={$ym}&end_month={$ym}")
+            ->assertStatus(200)
+            ->assertJsonPath('expenses_included', false);
+
+        $this->assertEquals(2000.0, (float) $basicRes->json('totals.total_revenue'));
+        $this->assertEquals(1200.0, (float) $basicRes->json('totals.total_cost'));
+        $this->assertEquals(800.0, (float) $basicRes->json('totals.gross_profit'));
+        $this->assertEquals(0.0, (float) $basicRes->json('totals.total_expenses'));
+        $this->assertEquals(1200.0, (float) $basicRes->json('totals.total_outflows'));
+        $this->assertEquals(800.0, (float) $basicRes->json('totals.total_profit'));
+
+        $this->get("/api/reports/monthly-balance/export?start_month={$ym}&end_month={$ym}")->assertStatus(200);
+        $this->get("/api/reports/monthly-balance/pdf?start_month={$ym}&end_month={$ym}")->assertStatus(200);
+
+        // 2. En Plan Premium (expenses = true): sin flush manual, la clave exp1 separa caché y descuenta gastos
+        $this->configurePremiumLicense();
+        $premiumRes = $this->getJson("/api/reports/monthly-balance?start_month={$ym}&end_month={$ym}")
+            ->assertStatus(200)
+            ->assertJsonPath('expenses_included', true);
+
+        $this->assertEquals(2000.0, (float) $premiumRes->json('totals.total_revenue'));
+        $this->assertEquals(1200.0, (float) $premiumRes->json('totals.total_cost'));
+        $this->assertEquals(800.0, (float) $premiumRes->json('totals.gross_profit'));
+        $this->assertEquals(300.0, (float) $premiumRes->json('totals.total_expenses'));
+        $this->assertEquals(1500.0, (float) $premiumRes->json('totals.total_outflows'));
+        $this->assertEquals(500.0, (float) $premiumRes->json('totals.total_profit'));
+
+        $this->get("/api/reports/monthly-balance/export?start_month={$ym}&end_month={$ym}")->assertStatus(200);
+        $this->get("/api/reports/monthly-balance/pdf?start_month={$ym}&end_month={$ym}")->assertStatus(200);
     }
 }

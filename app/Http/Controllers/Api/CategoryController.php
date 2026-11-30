@@ -7,6 +7,9 @@ use App\Http\Requests\Category\StoreCategoryRequest;
 use App\Http\Requests\Category\UpdateCategoryRequest;
 use App\Models\Category;
 use App\Models\Rubro;
+use App\Services\ReportCacheService;
+use App\Services\TrashService;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class CategoryController extends Controller
@@ -77,7 +80,7 @@ class CategoryController extends Controller
         return response()->json($category->load('rubro'));
     }
 
-    public function destroy(Category $category)
+    public function destroy(Request $request, Category $category)
     {
         if ($category->products()->exists()) {
             return response()->json([
@@ -85,7 +88,9 @@ class CategoryController extends Controller
             ], 422);
         }
 
+        TrashService::stampDeletedBy($category, $request);
         $category->delete();
+        ReportCacheService::flush();
 
         return response()->json(null, 204);
     }

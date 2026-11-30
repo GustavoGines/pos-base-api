@@ -214,7 +214,7 @@ class EcommerceOutboundSyncTest extends TestCase
     {
         Queue::fake();
 
-        \App\Models\EcommerceIntegration::create([
+        EcommerceIntegration::create([
             'platform' => 'tiendanube',
             'name' => 'Tienda Test',
             'is_active' => true,

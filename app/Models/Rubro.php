@@ -2,15 +2,17 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Support\Facades\Schema;
 
 class Rubro extends Model
 {
-    use HasFactory;
+    use HasFactory, SchemaSafeSoftDeletes;
 
     public const VALID_VERTICAL_TYPES = [
         'retail',
@@ -26,6 +28,7 @@ class Rubro extends Model
         'description',
         'vertical_type',
         'is_system',
+        'deleted_by_id',
     ];
 
     protected $casts = [
@@ -101,5 +104,10 @@ class Rubro extends Model
     public function products(): HasManyThrough
     {
         return $this->hasManyThrough(Product::class, Category::class);
+    }
+
+    public function deletedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'deleted_by_id')->withoutGlobalScope('visible')->withTrashed();
     }
 }

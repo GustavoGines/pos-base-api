@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Models\PaymentMethod;
+use App\Services\BatchStockService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -54,7 +55,7 @@ class ProcessSaleRequest extends FormRequest
                 'integer',
                 Rule::exists('products', 'id')->whereNull('deleted_at'),
             ],
-            'items.*.batch_id' => \App\Services\BatchStockService::hasLotTrackingSchema()
+            'items.*.batch_id' => BatchStockService::hasLotTrackingSchema()
                 ? 'nullable|integer|exists:product_batches,id'
                 : 'nullable|integer',
             'items.*.is_temporary' => 'nullable|boolean',
@@ -66,6 +67,7 @@ class ProcessSaleRequest extends FormRequest
             'items.*.custom_details' => 'nullable|string|max:1000',
             'items.*.cost_price' => 'nullable|numeric|min:0',
             'items.*.custom_cost_price' => 'nullable|numeric|min:0',
+            'items.*.supplier_freight_per_unit' => 'nullable|numeric|min:0',
             'items.*.iva_rate' => 'nullable|numeric|in:0,10.5,21,27',
             'items.*.is_sold_by_weight' => 'nullable|boolean',
             'items.*.is_combo' => 'nullable|boolean',

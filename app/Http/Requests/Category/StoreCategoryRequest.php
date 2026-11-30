@@ -2,10 +2,10 @@
 
 namespace App\Http\Requests\Category;
 
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
 
 class StoreCategoryRequest extends FormRequest
 {
@@ -31,12 +31,12 @@ class StoreCategoryRequest extends FormRequest
         $isPremium = ! empty($features['multi_rubro']);
 
         $rules = [
-            'name' => ['required', 'string', 'max:255', Rule::unique('categories')],
+            'name' => ['required', 'string', 'max:255', SchemaSafeSoftDeletes::uniqueNotDeleted('categories', 'name')],
             'description' => 'nullable|string',
         ];
 
         if ($isPremium) {
-            $rules['rubro_id'] = ['nullable', 'integer', 'min:1', 'exists:rubros,id'];
+            $rules['rubro_id'] = ['nullable', 'integer', 'min:1', SchemaSafeSoftDeletes::existsNotDeleted('rubros', 'id')];
         }
 
         return $rules;

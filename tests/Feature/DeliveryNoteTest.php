@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\BusinessSetting;
 use App\Models\CashRegister;
 use App\Models\CashShift;
 use App\Models\DeliveryNote;
@@ -29,7 +30,7 @@ class DeliveryNoteTest extends TestCase
         $this->admin = User::factory()->create(['role' => 'admin']);
         $this->actingAsAdmin($this->admin);
 
-        \App\Models\BusinessSetting::updateOrCreate(
+        BusinessSetting::updateOrCreate(
             ['key' => 'license_features_dict'],
             ['value' => json_encode(['logistics' => true])]
         );

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Jobs;
 
+use App\Models\EcommerceIntegration;
 use App\Models\EcommerceSyncLog;
 use App\Models\Product;
 use App\Services\Ecommerce\EcommerceManager;
@@ -57,7 +58,7 @@ class SyncProductStockToPlatformsJob implements ShouldQueue
         return (bool) Cache::remember(
             self::ACTIVE_INTEGRATIONS_CACHE_KEY,
             self::ACTIVE_INTEGRATIONS_CACHE_TTL_SECONDS,
-            fn (): bool => \App\Models\EcommerceIntegration::query()
+            fn (): bool => EcommerceIntegration::query()
                 ->where('is_active', true)
                 ->where('sync_stock_enabled', true)
                 ->exists()
@@ -109,7 +110,7 @@ class SyncProductStockToPlatformsJob implements ShouldQueue
      */
     public function handle(EcommerceManager $ecommerceManager): void
     {
-        $product = Product::with(['children', 'ecommerceMappings.integration'])->find($this->productId);
+        $product = Product::withTrashed()->with(['children', 'ecommerceMappings.integration'])->find($this->productId);
         if (! $product) {
             return;
         }
@@ -117,7 +118,9 @@ class SyncProductStockToPlatformsJob implements ShouldQueue
         // 1. Calculate base stock (Combo-aware virtual stock or physical stock)
         // Fix F1-ALTA-03: Siempre leer el stock real autoritativo desde la base de datos fresca
         // en lugar de confiar en $this->newStock congelado al encolar, evitando condiciones de carrera.
-        if ($product->is_combo) {
+        if ($product->trashed()) {
+            $baseStock = 0.0;
+        } elseif ($product->is_combo) {
             if ($product->children->isEmpty()) {
                 $baseStock = 0.0;
             } else {

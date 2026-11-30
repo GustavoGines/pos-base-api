@@ -19,7 +19,7 @@ return new class extends Migration
             Schema::table('categories', function (Blueprint $table) {
                 $table->dropForeign(['rubro_id']);
             });
-        } catch (\Throwable) {
+        } catch (Throwable) {
         }
 
         try {
@@ -29,7 +29,7 @@ return new class extends Migration
                     ->on('rubros')
                     ->restrictOnDelete();
             });
-        } catch (\Throwable) {
+        } catch (Throwable) {
         }
     }
 
@@ -46,7 +46,7 @@ return new class extends Migration
             Schema::table('categories', function (Blueprint $table) {
                 $table->dropForeign(['rubro_id']);
             });
-        } catch (\Throwable) {
+        } catch (Throwable) {
         }
 
         try {
@@ -56,7 +56,7 @@ return new class extends Migration
                     ->on('rubros')
                     ->nullOnDelete();
             });
-        } catch (\Throwable) {
+        } catch (Throwable) {
         }
     }
 };

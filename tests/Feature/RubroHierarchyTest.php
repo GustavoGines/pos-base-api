@@ -213,7 +213,7 @@ class RubroHierarchyTest extends TestCase
         $deleteRes = $this->deleteJson("/api/catalog/rubros/{$rubroId}");
         $deleteRes->assertStatus(200);
 
-        $this->assertDatabaseMissing('rubros', [
+        $this->assertSoftDeleted('rubros', [
             'id' => $rubroId,
         ]);
     }
@@ -392,5 +392,71 @@ class RubroHierarchyTest extends TestCase
         $this->assertEquals($category->id, $found['category']['id'] ?? null);
         $this->assertEquals($rubro->id, $found['category']['rubro']['id'] ?? null);
         $this->assertEquals('Seguridad Industrial', $found['category']['rubro']['name'] ?? null);
+    }
+
+    public function test_basic_mixed_plan_restricts_vertical_types_to_licensed_list_while_allowing_renames_and_premium_all(): void
+    {
+        BusinessSetting::updateOrCreate(['key' => 'app_plan'], ['value' => 'basic']);
+        BusinessSetting::updateOrCreate(['key' => 'license_business_type'], ['value' => 'retail']);
+        BusinessSetting::updateOrCreate(
+            ['key' => 'license_secondary_business_types'],
+            ['value' => json_encode(['hardware_store'])]
+        );
+        $this->setMultiRubroPlan(true);
+
+        // Vertical no contratado en Básico Mixto -> 422
+        $this->postJson('/api/catalog/rubros', [
+            'name' => 'Carnicería No Contratada',
+            'vertical_type' => 'butcher',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['vertical_type']);
+
+        // Vertical contratado -> 201
+        $hwRes = $this->postJson('/api/catalog/rubros', [
+            'name' => 'Bulonería Anexo',
+            'vertical_type' => 'hardware_store',
+        ])->assertStatus(201)
+            ->assertJsonPath('vertical_type', 'hardware_store');
+
+        $rubroId = $hwRes->json('id');
+
+        // Rubro general sin perfil explícito -> 201
+        $this->postJson('/api/catalog/rubros', [
+            'name' => 'Regalería General',
+            'vertical_type' => null,
+        ])->assertStatus(201);
+
+        // Renombrar rubro existente sin enviar vertical_type -> 200
+        $this->putJson("/api/catalog/rubros/{$rubroId}", [
+            'name' => 'Bulonería y Tornillos',
+        ])->assertStatus(200)
+            ->assertJsonPath('name', 'Bulonería y Tornillos')
+            ->assertJsonPath('vertical_type', 'hardware_store');
+
+        // Update parcial enviando sólo vertical_type contratado (sin name) -> 200
+        $this->putJson("/api/catalog/rubros/{$rubroId}", [
+            'vertical_type' => 'retail',
+        ])->assertStatus(200)
+            ->assertJsonPath('vertical_type', 'retail');
+
+        // Intentar asignar vertical no contratado en update -> 422
+        $this->putJson("/api/catalog/rubros/{$rubroId}", [
+            'vertical_type' => 'apparel',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['vertical_type']);
+
+        // Al pasar a Plan Premium ('pro'), los 6 perfiles verticales quedan disponibles
+        BusinessSetting::updateOrCreate(['key' => 'app_plan'], ['value' => 'pro']);
+
+        $this->postJson('/api/catalog/rubros', [
+            'name' => 'Carnicería Gourmet',
+            'vertical_type' => 'butcher',
+        ])->assertStatus(201)
+            ->assertJsonPath('vertical_type', 'butcher');
+
+        $this->putJson("/api/catalog/rubros/{$rubroId}", [
+            'vertical_type' => 'apparel',
+        ])->assertStatus(200)
+            ->assertJsonPath('vertical_type', 'apparel');
     }
 }

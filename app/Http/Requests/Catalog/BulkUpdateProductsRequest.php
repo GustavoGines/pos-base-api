@@ -2,9 +2,9 @@
 
 namespace App\Http\Requests\Catalog;
 
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
-use Illuminate\Validation\Rule;
 
 class BulkUpdateProductsRequest extends FormRequest
 {
@@ -25,13 +25,13 @@ class BulkUpdateProductsRequest extends FormRequest
     {
         return [
             'product_ids' => 'required|array|min:1',
-            'product_ids.*' => 'integer|exists:products,id',
-            'category_id' => 'nullable|integer|exists:categories,id',
-            'brand_id' => 'nullable|integer|exists:brands,id',
+            'product_ids.*' => ['integer', SchemaSafeSoftDeletes::existsNotDeleted('products', 'id')],
+            'category_id' => ['nullable', 'integer', SchemaSafeSoftDeletes::existsNotDeleted('categories', 'id')],
+            'brand_id' => ['nullable', 'integer', SchemaSafeSoftDeletes::existsNotDeleted('brands', 'id')],
             'supplier_id' => [
                 'nullable',
                 'integer',
-                Rule::exists('suppliers', 'id')->whereNull('deleted_at'),
+                SchemaSafeSoftDeletes::existsNotDeleted('suppliers', 'id'),
             ],
             'active' => 'nullable|boolean',
         ];

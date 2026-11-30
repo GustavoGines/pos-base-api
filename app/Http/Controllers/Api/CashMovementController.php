@@ -8,6 +8,7 @@ use App\Http\Requests\StoreCashMovementRequest;
 use App\Models\CashMovement;
 use App\Models\CashShift;
 use App\Models\Supplier;
+use App\Models\SupplierInvoice;
 use App\Models\ThirdPartyCheck;
 use App\Models\User;
 use App\Services\CashShiftService;
@@ -16,6 +17,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Maatwebsite\Excel\Facades\Excel;
 
@@ -44,6 +46,24 @@ class CashMovementController extends Controller
         if (! empty($featuresJson)) {
             $decoded = json_decode($featuresJson, true);
             if (is_array($decoded) && isset($decoded['expenses']) && ($decoded['expenses'] === true || $decoded['expenses'] === 1)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    protected function hasSuppliersFeature(): bool
+    {
+        $appPlan = strtolower(trim((string) (DB::table('business_settings')->where('key', 'app_plan')->value('value') ?? '')));
+        if (in_array($appPlan, ['pro', 'premium'], true)) {
+            return true;
+        }
+
+        $featuresJson = DB::table('business_settings')->where('key', 'license_features_dict')->value('value');
+        if (! empty($featuresJson)) {
+            $decoded = json_decode($featuresJson, true);
+            if (is_array($decoded) && ! empty($decoded['suppliers'])) {
                 return true;
             }
         }
@@ -102,8 +122,10 @@ class CashMovementController extends Controller
                 $query->where(fn ($q) => $q->where('type', 'withdrawal')->orWhereIn('category', ['Retiro', 'Retiro de Caja']));
             } elseif ($cat === 'Gasto') {
                 $query->where(fn ($q) => $q
-                    ->where(fn ($sq) => $sq->where('type', 'expense')->where(fn ($rq) => $rq->whereNull('category')->orWhere('category', '!=', 'refund')))
+                    ->where(fn ($sq) => $sq->where('type', 'expense')->where(fn ($rq) => $rq->whereNull('category')->orWhereNotIn('category', ['refund', 'freight_capitalized'])))
                     ->orWhere('category', 'Gasto'));
+            } elseif ($cat === 'Flete / Transporte (Mercadería)' || $cat === 'freight_capitalized') {
+                $query->where('category', 'freight_capitalized');
             } elseif ($cat === 'Ingreso Manual') {
                 $query->where(fn ($q) => $q->where('type', 'deposit')->orWhere('category', 'Ingreso Manual'));
             } elseif ($cat === 'Pago a Proveedor') {
@@ -173,7 +195,8 @@ class CashMovementController extends Controller
     {
         $validated = $request->validated();
 
-        if (! $this->hasExpensesFeature() && empty($validated['supplier_id'])) {
+        $isCapitalizedFreight = ($validated['category'] ?? null) === 'freight_capitalized';
+        if (! $this->hasExpensesFeature() && empty($validated['supplier_id']) && ! ($isCapitalizedFreight && $this->hasSuppliersFeature())) {
             return response()->json([
                 'message' => "La licencia activa no incluye el módulo requerido: 'expenses'. Actualice su plan.",
                 'error_code' => 'FEATURE_NOT_LICENSED',
@@ -386,7 +409,8 @@ class CashMovementController extends Controller
     {
         $movement = CashMovement::findOrFail($id);
 
-        if (! $this->hasExpensesFeature() && empty($movement->supplier_id)) {
+        $isCapitalizedFreight = $movement->category === 'freight_capitalized';
+        if (! $this->hasExpensesFeature() && empty($movement->supplier_id) && ! ($isCapitalizedFreight && $this->hasSuppliersFeature())) {
             return response()->json([
                 'message' => "La licencia activa no incluye el módulo requerido: 'expenses'. Actualice su plan.",
                 'error_code' => 'FEATURE_NOT_LICENSED',
@@ -459,6 +483,12 @@ class CashMovementController extends Controller
                             'endorsement_note' => null,
                         ]);
                     }
+                }
+
+                if (SupplierInvoice::hasExternalFreightMovementColumn() && Schema::hasTable('supplier_invoices')) {
+                    DB::table('supplier_invoices')
+                        ->where('external_freight_cash_movement_id', (int) $movement->id)
+                        ->update(['external_freight_cash_movement_id' => null]);
                 }
 
                 // Marcar auditoría y borrar

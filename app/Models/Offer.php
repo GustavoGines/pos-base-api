@@ -2,14 +2,16 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class Offer extends Model
 {
-    use HasFactory;
+    use HasFactory, SchemaSafeSoftDeletes;
 
     protected $fillable = [
         'name',
@@ -22,6 +24,7 @@ class Offer extends Model
         'start_date',
         'end_date',
         'is_active',
+        'deleted_by_id',
     ];
 
     protected $casts = [
@@ -42,6 +45,19 @@ class Offer extends Model
         return $this->belongsToMany(Product::class, 'offer_products')
             ->withPivot('special_price')
             ->withTimestamps();
+    }
+
+    public function allProducts(): BelongsToMany
+    {
+        return $this->belongsToMany(Product::class, 'offer_products')
+            ->withTrashed()
+            ->withPivot('special_price')
+            ->withTimestamps();
+    }
+
+    public function deletedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'deleted_by_id')->withoutGlobalScope('visible')->withTrashed();
     }
 
     /**

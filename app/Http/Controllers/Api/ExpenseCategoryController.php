@@ -3,10 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\CashMovement;
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use App\Models\ExpenseCategory;
+use App\Services\ReportCacheService;
+use App\Services\TrashService;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 
 class ExpenseCategoryController extends Controller
 {
@@ -18,7 +19,7 @@ class ExpenseCategoryController extends Controller
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'name' => ['required', 'string', 'max:255', Rule::unique('expense_categories', 'name')->whereNull('deleted_at')],
+            'name' => ['required', 'string', 'max:255', SchemaSafeSoftDeletes::uniqueNotDeleted('expense_categories', 'name')],
             'is_active' => 'boolean',
         ]);
 
@@ -35,7 +36,7 @@ class ExpenseCategoryController extends Controller
     public function update(Request $request, ExpenseCategory $expenseCategory)
     {
         $validated = $request->validate([
-            'name' => ['required', 'string', 'max:255', Rule::unique('expense_categories', 'name')->ignore($expenseCategory->id)->whereNull('deleted_at')],
+            'name' => ['required', 'string', 'max:255', SchemaSafeSoftDeletes::uniqueNotDeleted('expense_categories', 'name')->ignore($expenseCategory->id)],
             'is_active' => 'boolean',
         ]);
 
@@ -44,20 +45,12 @@ class ExpenseCategoryController extends Controller
         return response()->json($expenseCategory);
     }
 
-    public function destroy(ExpenseCategory $expenseCategory)
+    public function destroy(Request $request, ExpenseCategory $expenseCategory)
     {
-        // Verificar si tiene movimientos asociados
-        $hasMovements = CashMovement::where('expense_category_id', $expenseCategory->id)->exists();
+        TrashService::stampDeletedBy($expenseCategory, $request);
+        $expenseCategory->delete();
+        ReportCacheService::flush();
 
-        if ($hasMovements) {
-            // Soft delete
-            $expenseCategory->delete();
-
-            return response()->json(['message' => 'Categoría archivada (soft delete) porque tiene movimientos asociados.'], 200);
-        }
-
-        $expenseCategory->forceDelete();
-
-        return response()->json(['message' => 'Categoría eliminada permanentemente.'], 200);
+        return response()->json(['message' => 'Categoría enviada a la papelera correctamente.'], 200);
     }
 }

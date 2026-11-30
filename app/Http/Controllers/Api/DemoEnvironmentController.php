@@ -89,6 +89,36 @@ class DemoEnvironmentController extends Controller
         }
     }
 
+    public function prepareCleanTrial(Request $request): JsonResponse
+    {
+        $actor = $this->resolveUser($request);
+        if (! $actor) {
+            return response()->json(['message' => 'No autenticado.'], 401);
+        }
+
+        $validated = $request->validate([
+            'admin_pin' => 'required|string|min:4|max:12',
+            'confirmation_text' => 'required|string|max:30',
+        ]);
+
+        try {
+            $result = $this->demoService->prepareCleanTrial(
+                $actor,
+                (string) $validated['admin_pin'],
+                (string) $validated['confirmation_text'],
+                (string) $request->ip()
+            );
+
+            return response()->json([
+                'message' => 'Base de prueba reiniciada. Ya podés elegir cómo comenzar tu evaluación.',
+                'result' => $result,
+                'status' => $this->demoService->getStatus(),
+            ]);
+        } catch (DomainException $e) {
+            return $this->domainErrorResponse($e);
+        }
+    }
+
     private function resolveUser(Request $request): ?User
     {
         return $request->user() ?? $request->attributes->get('authenticated_user');

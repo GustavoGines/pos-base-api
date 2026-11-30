@@ -183,13 +183,18 @@ class SalesAnalyticsRepository
     }
 
     /**
-     * Obtiene el balance mensual financiero consolidado (excluye cuentas internas y deduce egresos).
+     * Obtiene el balance mensual financiero consolidado (excluye cuentas internas y deduce egresos
+     * operativos únicamente cuando la licencia incluye el módulo de Gastos `$includeExpenses`).
      *
      * @param  string|int  $startMonthOrYear  Año (ej. 2026) o mes inicial (ej. '2026-01')
      * @param  string|null  $endMonth  Mes final opcional (ej. '2026-12')
      */
-    public function getMonthlyBalance(string|int $startMonthOrYear, ?string $endMonth = null, ?string $fiscalFilter = 'all'): array
-    {
+    public function getMonthlyBalance(
+        string|int $startMonthOrYear,
+        ?string $endMonth = null,
+        ?string $fiscalFilter = 'all',
+        bool $includeExpenses = true
+    ): array {
         if ($endMonth === null) {
             if (is_int($startMonthOrYear) || (is_numeric($startMonthOrYear) && strlen((string) $startMonthOrYear) === 4)) {
                 $startMonth = "{$startMonthOrYear}-01";
@@ -226,6 +231,10 @@ class SalesAnalyticsRepository
 
         $this->applyFiscalFilter($query, $fiscalFilter);
 
+        $freightInCostSql = SaleItem::hasFreightCostColumn()
+            ? 'SUM(CASE WHEN sale_items.unit_freight_cost IS NOT NULL AND sale_items.unit_freight_cost > 0 THEN sale_items.unit_freight_cost * sale_items.quantity ELSE 0 END)'
+            : '0';
+
         $rows = $query->selectRaw("
                 {$periodSql} as period,
                 SUM(sale_items.subtotal)               as total_revenue,
@@ -238,6 +247,7 @@ class SalesAnalyticsRepository
                         ELSE 0
                     END
                 )                                       as total_cost,
+                {$freightInCostSql}                     as total_freight_in_cost,
                 SUM(
                     CASE
                         WHEN sale_items.unit_cost_price IS NOT NULL AND sale_items.unit_cost_price > 0
@@ -261,55 +271,88 @@ class SalesAnalyticsRepository
             ->orderByRaw('period ASC')
             ->get();
 
-        $months = $rows->map(function ($row) {
+        $months = $rows->map(function ($row) use ($includeExpenses) {
             $date = Carbon::parse($row->period.'-01');
 
-            // Buscar gastos operativos (expenses) para este mes
-            // REP-03: Excluir devoluciones automáticas de ventas anuladas ('refund') para no duplicar pérdida
-            $expenses = DB::table('cash_movements')
-                ->where('type', 'expense')
-                ->where(function ($q) {
-                    $q->whereNull('category')
-                        ->orWhere('category', '!=', 'refund');
-                })
-                ->whereNull('deleted_at')
-                ->whereBetween('created_at', [
-                    $date->copy()->startOfMonth()->toDateTimeString(),
-                    $date->copy()->endOfMonth()->toDateTimeString(),
-                ])->sum('amount');
+            $grossProfit = round((float) $row->total_profit, 2);
+            $totalCost = round((float) $row->total_cost, 2);
+            $totalFreightInCost = round((float) ($row->total_freight_in_cost ?? 0), 2);
+            $revenueWithCost = round((float) $row->revenue_with_cost, 2);
 
-            // Restamos los gastos a la ganancia bruta para obtener la ganancia neta
-            $netProfit = $row->total_profit - $expenses;
+            $effectiveExpenses = 0.0;
+            if ($includeExpenses) {
+                // Buscar gastos operativos (expenses) para este mes
+                // REP-03 + v2.2.1: Excluir devoluciones automáticas ('refund') y fletes ya capitalizados
+                // en el costo de mercadería ('freight_capitalized') para jamás duplicar pérdida.
+                $rawExpenses = DB::table('cash_movements')
+                    ->where('type', 'expense')
+                    ->where(function ($q) {
+                        $q->whereNull('category')
+                            ->orWhereNotIn('category', ['refund', 'freight_capitalized']);
+                    })
+                    ->whereNull('deleted_at')
+                    ->whereBetween('created_at', [
+                        $date->copy()->startOfMonth()->toDateTimeString(),
+                        $date->copy()->endOfMonth()->toDateTimeString(),
+                    ])->sum('amount');
 
-            $marginPct = $row->revenue_with_cost > 0
-                            ? round(($netProfit / $row->revenue_with_cost) * 100, 1)
-                            : 0.0;
+                $effectiveExpenses = round((float) $rawExpenses, 2);
+            }
+
+            $effectiveProfit = $includeExpenses
+                ? round($grossProfit - $effectiveExpenses, 2)
+                : $grossProfit;
+
+            $grossMarginPct = $revenueWithCost > 0
+                ? round(($grossProfit / $revenueWithCost) * 100, 1)
+                : 0.0;
+
+            $marginPct = $revenueWithCost > 0
+                ? round(($effectiveProfit / $revenueWithCost) * 100, 1)
+                : 0.0;
 
             return [
                 'period' => $row->period,
                 'label' => $date->translatedFormat('M Y'),
                 'total_revenue' => round((float) $row->total_revenue, 2),
-                'total_cost' => round((float) $row->total_cost, 2),
-                'total_profit' => round((float) $netProfit, 2),
+                'total_cost' => $totalCost,
+                'total_freight_in_cost' => $totalFreightInCost,
+                'gross_profit' => $grossProfit,
+                'total_expenses' => $effectiveExpenses,
+                'total_outflows' => round($totalCost + $effectiveExpenses, 2),
+                'total_profit' => $effectiveProfit,
                 'transactions' => (int) $row->transactions,
+                'gross_margin_pct' => $grossMarginPct,
                 'margin_pct' => $marginPct,
-                'revenue_with_cost' => round((float) $row->revenue_with_cost, 2),
+                'revenue_with_cost' => $revenueWithCost,
             ];
         });
 
-        $grandRevenue = $months->sum('total_revenue');
-        $grandCost = $months->sum('total_cost');
-        $grandProfit = $months->sum('total_profit');
-        $grandRWC = $rows->sum('revenue_with_cost');
+        $grandRevenue = round((float) $months->sum('total_revenue'), 2);
+        $grandCost = round((float) $months->sum('total_cost'), 2);
+        $grandFreightInCost = round((float) $months->sum('total_freight_in_cost'), 2);
+        $grandGrossProfit = round((float) $months->sum('gross_profit'), 2);
+        $grandExpenses = round((float) $months->sum('total_expenses'), 2);
+        $grandOutflows = round($grandCost + $grandExpenses, 2);
+        $grandProfit = round((float) $months->sum('total_profit'), 2);
+        $grandRWC = (float) $rows->sum('revenue_with_cost');
+        $grandGrossMargin = $grandRWC > 0 ? round(($grandGrossProfit / $grandRWC) * 100, 1) : 0.0;
         $grandMargin = $grandRWC > 0 ? round(($grandProfit / $grandRWC) * 100, 1) : 0.0;
 
         return [
+            'expenses_included' => $includeExpenses,
             'months' => $months,
             'totals' => [
-                'total_revenue' => round($grandRevenue, 2),
-                'total_cost' => round($grandCost, 2),
-                'total_profit' => round($grandProfit, 2),
+                'total_revenue' => $grandRevenue,
+                'total_cost' => $grandCost,
+                'total_freight_in_cost' => $grandFreightInCost,
+                'gross_profit' => $grandGrossProfit,
+                'total_expenses' => $grandExpenses,
+                'total_outflows' => $grandOutflows,
+                'total_profit' => $grandProfit,
+                'avg_gross_margin_pct' => $grandGrossMargin,
                 'avg_margin_pct' => $grandMargin,
+                'expenses_included' => $includeExpenses,
             ],
         ];
     }

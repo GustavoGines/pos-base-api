@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -29,7 +30,7 @@ class AuthController extends Controller
         $pin = trim($request->input('pin'));
 
         // FIX BUG A-1: Busca usuario por PIN hasheado sin cargar todos a memoria.
-        // Iteramos solo los usuarios con PIN registrado para minimizar surface de ataque.
+        // Iteramos solo los usuarios activos con PIN registrado (`SchemaSafeSoftDeletes` excluye papelera si existe `deleted_at`).
         $user = User::withoutGlobalScope('visible')
             ->whereNotNull('pin')
             ->get()
@@ -41,9 +42,13 @@ class AuthController extends Controller
 
         // Generar token único de sesión (64 chars hex = 256 bits de entropía)
         $token = Str::random(64);
+        $updates = ['session_token' => $token];
+        if (SchemaSafeSoftDeletes::usersHasPinLookup()) {
+            $updates['pin_lookup'] = User::syncPinLookupForMatchingUsers($pin);
+        }
 
         // Guardar en BD: sobrescribe la sesión anterior -> Single Active Session
-        $user->update(['session_token' => $token]);
+        $user->update($updates);
 
         return response()->json([
             'user' => [
@@ -95,7 +100,7 @@ class AuthController extends Controller
             ], 429);
         }
 
-        // FIX BUG A-1: Busca solo entre administradores con PIN registrado.
+        // FIX BUG A-1: Busca solo entre administradores activos con PIN registrado.
         $admin = User::withoutGlobalScope('visible')
             ->where('role', 'admin')
             ->whereNotNull('pin')
@@ -110,6 +115,10 @@ class AuthController extends Controller
                 'message' => 'PIN incorrecto o permisos insuficientes.',
                 'error_code' => 'INVALID_ADMIN_PIN',
             ], 401);
+        }
+
+        if (SchemaSafeSoftDeletes::usersHasPinLookup()) {
+            $admin->pin_lookup = User::syncPinLookupForMatchingUsers($pin);
         }
 
         RateLimiter::clear($throttleKey);
@@ -147,7 +156,9 @@ class AuthController extends Controller
             ], 401);
         }
 
-        $user = User::withoutGlobalScope('visible')->where('session_token', $token)->first();
+        $user = User::withoutGlobalScope('visible')
+            ->where('session_token', $token)
+            ->first();
 
         if (! $user) {
             return response()->json([
@@ -179,7 +190,10 @@ class AuthController extends Controller
         $token = $request->header('X-Session-Token');
 
         if ($token) {
-            User::withoutGlobalScope('visible')->where('session_token', $token)->update(['session_token' => null]);
+            User::withoutGlobalScope('visible')
+                ->withTrashed()
+                ->where('session_token', $token)
+                ->update(['session_token' => null]);
         }
 
         return response()->json(['message' => 'Sesión cerrada correctamente.']);

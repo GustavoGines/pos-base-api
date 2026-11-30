@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Services\BatchStockService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 
@@ -69,6 +70,14 @@ class StoreSupplierInvoiceRequest extends FormRequest
             'receipt_file_url' => 'nullable|string',
             'tax_amount' => 'nullable|numeric|min:0',
             'freight_amount' => 'nullable|numeric|min:0',
+            'prorate_freight' => 'nullable|boolean',
+            'freight_proration_mode' => 'nullable|string|in:by_subtotal,by_quantity',
+            'external_freight_amount' => 'nullable|numeric|min:0',
+            'register_external_freight_payment' => 'nullable|boolean',
+            'external_freight_funding_source' => 'nullable|string|in:cash_register,owner_funds',
+            'external_freight_payment_method' => 'nullable|string|in:cash,transfer,card,check',
+            'external_freight_cash_shift_id' => 'nullable|integer|min:1',
+            'external_freight_cash_register_id' => 'nullable|integer|min:1',
             'discount_amount' => 'nullable|numeric|min:0',
 
             // Fiscal fields
@@ -98,7 +107,7 @@ class StoreSupplierInvoiceRequest extends FormRequest
             'items.*.new_sale_price' => 'nullable|numeric|min:0',
             'items.*.expiration_date' => 'nullable|date',
             'items.*.batch_code' => 'nullable|string|max:64',
-            'items.*.batch_id' => \App\Services\BatchStockService::hasLotTrackingSchema()
+            'items.*.batch_id' => BatchStockService::hasLotTrackingSchema()
                 ? 'nullable|integer|exists:product_batches,id'
                 : 'nullable|integer',
             'items.*.link_supplier' => 'nullable|boolean',

@@ -7,7 +7,9 @@ namespace App\Services\Afip;
 use App\Models\BusinessSetting;
 use App\Models\Sale;
 use GuzzleHttp\Client;
+use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -734,7 +736,7 @@ class AfipWsfeService
         // Lock atómico por CUIT + Punto de Venta + Tipo de Comprobante para evitar colisión
         // de correlatividad (FECompUltimoAutorizado -> FECAESolicitar) en peticiones concurrentes.
         $cacheDriver = config('cache.default') === 'database' ? 'file' : config('cache.default');
-        /** @var \Illuminate\Contracts\Cache\Repository&\Illuminate\Contracts\Cache\LockProvider $cacheStore */
+        /** @var Repository&LockProvider $cacheStore */
         $cacheStore = Cache::store($cacheDriver);
         $lock = $cacheStore->lock("afip_wsfe_lock:{$issuerCuit}:{$ptoVta}:{$voucherType}", 25);
 

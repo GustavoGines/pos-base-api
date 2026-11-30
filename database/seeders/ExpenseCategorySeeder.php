@@ -24,10 +24,18 @@ class ExpenseCategorySeeder extends Seeder
     public function run(): void
     {
         foreach (self::DEFAULT_CATEGORIES as $name) {
-            ExpenseCategory::firstOrCreate(
-                ['name' => $name],
-                ['is_active' => true]
-            );
+            $existing = ExpenseCategory::withTrashed()->where('name', $name)->first();
+            if ($existing) {
+                if ($existing->trashed()) {
+                    $existing->restore();
+                    $existing->update(['is_active' => true]);
+                }
+            } else {
+                ExpenseCategory::create([
+                    'name' => $name,
+                    'is_active' => true,
+                ]);
+            }
         }
     }
 }

@@ -6,9 +6,12 @@ use App\DTOs\SaleContextDTO;
 use App\Models\BusinessSetting;
 use App\Models\DeliveryNote;
 use App\Models\Product;
+use App\Models\ProductBatch;
 use App\Models\Sale;
 use App\Models\SaleItem;
+use App\Models\SaleItemBatchAllocation;
 use App\Models\StockMovement;
+use App\Models\SupplierInvoiceItem;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
@@ -34,7 +37,7 @@ class StockService
     protected function hasSaleBatchAllocations(Sale $sale, Product $product): bool
     {
         return BatchStockService::hasLotTrackingSchema()
-            && \App\Models\SaleItemBatchAllocation::where('sale_id', $sale->id)
+            && SaleItemBatchAllocation::where('sale_id', $sale->id)
                 ->where('product_id', $product->id)
                 ->whereColumn('quantity', '>', 'restored_quantity')
                 ->exists();
@@ -95,6 +98,7 @@ class StockService
             $hasCustomCost = isset($itemData['custom_cost_price'])
                 && is_numeric($itemData['custom_cost_price'])
                 && (float) $itemData['custom_cost_price'] >= 0;
+            $freightPerUnit = max(0.0, round((float) ($itemData['supplier_freight_per_unit'] ?? 0), 2));
 
             $isTemporary = filter_var($itemData['is_temporary'] ?? false, FILTER_VALIDATE_BOOLEAN);
             if (empty($itemData['product_id']) || $isTemporary) {
@@ -181,6 +185,30 @@ class StockService
                 continue;
             }
 
+            $catalogRefCost = $product->is_combo
+                ? $product->calculateComboCostPrice()
+                : (float) $product->cost_price;
+            $catalogBaseOnly = (! $product->is_combo
+                && Product::hasFreightBreakdownColumns()
+                && $product->base_cost_price !== null
+                && (float) $product->base_cost_price > 0)
+                ? (float) $product->base_cost_price
+                : $catalogRefCost;
+            $rawCustomVal = $hasCustomCost ? round((float) $itemData['custom_cost_price'], 2) : 0.0;
+            $isFreightOnAutoCost = $hasCustomCost
+                && $freightPerUnit > 0.004
+                && $catalogRefCost > 0.004
+                && (
+                    abs($rawCustomVal - ($catalogRefCost + $freightPerUnit)) <= 0.02
+                    || ($catalogBaseOnly !== $catalogRefCost && abs($rawCustomVal - ($catalogBaseOnly + $freightPerUnit)) <= 0.02)
+                );
+            $fefoFreightAddon = 0.0;
+            if ($isFreightOnAutoCost) {
+                $fefoFreightAddon = abs($rawCustomVal - ($catalogRefCost + $freightPerUnit)) <= 0.02
+                    ? $freightPerUnit
+                    : max(0.0, round($rawCustomVal - $catalogRefCost, 2));
+            }
+
             $deducted = $this->deductProductStock(
                 $product,
                 $qty,
@@ -191,7 +219,8 @@ class StockService
                 $trackPopularity,
                 $matchingSaleItem,
                 $explicitBatchId,
-                ! $hasCustomCost
+                ! $hasCustomCost || $isFreightOnAutoCost,
+                $fefoFreightAddon
             );
             $allDeductedIds = array_merge($allDeductedIds, $deducted);
         }
@@ -229,7 +258,8 @@ class StockService
         bool $trackPopularity = true,
         ?SaleItem $saleItem = null,
         ?int $explicitBatchId = null,
-        bool $updateSaleItemCost = true
+        bool $updateSaleItemCost = true,
+        float $posFreightAddon = 0.0
     ): array {
         $deductedIds = [];
         if ($product->is_service) {
@@ -237,6 +267,7 @@ class StockService
             // pero sí incrementan su popularidad para el Acceso Rápido POS.
         } elseif ($product->is_combo) {
             $comboWeightedCost = 0.0;
+            $comboWeightedFreight = 0.0;
             $usedBatchChild = false;
 
             foreach ($product->children as $child) {
@@ -261,6 +292,7 @@ class StockService
                             'movement_notes' => $note,
                         ]);
                         $comboWeightedCost += $res['weighted_unit_cost'] * (float) $child->pivot->quantity;
+                        $comboWeightedFreight += $this->computeWeightedBatchUnitFreight($canonicalChild, $res) * (float) $child->pivot->quantity;
                     } elseif ($qtyDeducted < 0) {
                         $this->batchService()->restoreFromSaleAllocations($sale, $canonicalChild, abs($qtyDeducted), [
                             'user_id' => $context->userId,
@@ -284,12 +316,24 @@ class StockService
                         $sale
                     );
                     $comboWeightedCost += ((float) $canonicalChild->cost_price) * (float) $child->pivot->quantity;
+                    if (Product::hasFreightBreakdownColumns() && (float) ($canonicalChild->supplier_freight_cost ?? 0) > 0.004) {
+                        $comboWeightedFreight += ((float) $canonicalChild->supplier_freight_cost) * (float) $child->pivot->quantity;
+                    }
                 }
                 $deductedIds[] = $canonicalChild->id;
             }
 
             if ($usedBatchChild && $updateSaleItemCost && $saleItem && $qty > 0) {
-                $saleItem->update(['unit_cost_price' => round($comboWeightedCost, 2)]);
+                $finalComboCost = round($comboWeightedCost + $posFreightAddon, 2);
+                $rawComboFreight = round($comboWeightedFreight + max(0.0, $posFreightAddon), 2);
+                $clampedComboFreight = $finalComboCost > 0.004
+                    ? min($finalComboCost, max(0.0, $rawComboFreight))
+                    : 0.0;
+                $comboUpdate = ['unit_cost_price' => $finalComboCost];
+                if (SaleItem::hasFreightCostColumn()) {
+                    $comboUpdate['unit_freight_cost'] = $clampedComboFreight > 0.004 ? $clampedComboFreight : null;
+                }
+                $saleItem->update($comboUpdate);
             }
         } else {
             // Update the canonical product (which $product already is, as it comes from $products)
@@ -307,7 +351,17 @@ class StockService
                         'movement_notes' => ($isAdjustment ? 'Ajuste Recall ' : 'Venta ').StockMovement::CHECKOUT_NOTE_TOKEN."{$sale->id}",
                     ]);
                     if ($updateSaleItemCost && $saleItem) {
-                        $saleItem->update(['unit_cost_price' => $res['weighted_unit_cost']]);
+                        $finalUnitCost = round(((float) $res['weighted_unit_cost']) + $posFreightAddon, 2);
+                        $batchUnitFreight = $this->computeWeightedBatchUnitFreight($product, $res);
+                        $rawTotalFreight = round($batchUnitFreight + max(0.0, $posFreightAddon), 2);
+                        $clampedFreight = $finalUnitCost > 0.004
+                            ? min($finalUnitCost, max(0.0, $rawTotalFreight))
+                            : 0.0;
+                        $itemUpdate = ['unit_cost_price' => $finalUnitCost];
+                        if (SaleItem::hasFreightCostColumn()) {
+                            $itemUpdate['unit_freight_cost'] = $clampedFreight > 0.004 ? $clampedFreight : null;
+                        }
+                        $saleItem->update($itemUpdate);
                     }
                 } elseif ($qty < 0) {
                     $this->batchService()->restoreFromSaleAllocations($sale, $product, abs($qty), [
@@ -338,6 +392,84 @@ class StockService
         $product->save(); // Dispara Observers
 
         return $deductedIds;
+    }
+
+    /**
+     * Calcula el flete unitario ponderado real de las porciones de lote consumidas por FEFO/FIFO.
+     *
+     * @param  array<string, mixed>  $deductionResult
+     */
+    protected function computeWeightedBatchUnitFreight(Product $product, array $deductionResult): float
+    {
+        $slices = $deductionResult['batch_slices'] ?? [];
+        $deductedTotal = (float) ($deductionResult['deducted_total'] ?? 0.0);
+        if (empty($slices) || $deductedTotal <= 0.0005) {
+            return 0.0;
+        }
+
+        $batchIds = array_values(array_unique(array_filter(array_map(
+            fn ($s) => isset($s['batch_id']) ? (int) $s['batch_id'] : 0,
+            $slices
+        ))));
+        if (empty($batchIds)) {
+            return 0.0;
+        }
+
+        $batchesById = ProductBatch::whereIn('id', $batchIds)->get()->keyBy('id');
+        $hasInvItemFreightCols = SupplierInvoiceItem::hasFreightBreakdownColumns();
+        $invItemsByBatchId = $hasInvItemFreightCols
+            ? SupplierInvoiceItem::whereIn('batch_id', $batchIds)->get()->keyBy('batch_id')
+            : collect();
+
+        $invoiceIdsWithoutDirectBatchLink = [];
+        if ($hasInvItemFreightCols) {
+            foreach ($batchesById as $bId => $batchModel) {
+                if (! $invItemsByBatchId->has($bId) && ! empty($batchModel->supplier_invoice_id)) {
+                    $invoiceIdsWithoutDirectBatchLink[] = (int) $batchModel->supplier_invoice_id;
+                }
+            }
+        }
+        $invItemsByInvoiceId = ! empty($invoiceIdsWithoutDirectBatchLink)
+            ? SupplierInvoiceItem::whereIn('supplier_invoice_id', array_values(array_unique($invoiceIdsWithoutDirectBatchLink)))
+                ->where('product_id', $product->id)
+                ->orderByDesc('id')
+                ->get()
+                ->keyBy('supplier_invoice_id')
+            : collect();
+
+        $freightNumerator = 0.0;
+        foreach ($slices as $slice) {
+            $sliceQty = (float) ($slice['quantity'] ?? 0.0);
+            $sliceCost = max(0.0, (float) ($slice['unit_cost'] ?? 0.0));
+            if ($sliceQty <= 0.0005 || $sliceCost <= 0.004) {
+                continue;
+            }
+
+            $batchId = (int) ($slice['batch_id'] ?? 0);
+            $batchModel = $batchesById->get($batchId);
+            $matchedInvItem = $invItemsByBatchId->get($batchId);
+            if (! $matchedInvItem && $batchModel && ! empty($batchModel->supplier_invoice_id)) {
+                $matchedInvItem = $invItemsByInvoiceId->get((int) $batchModel->supplier_invoice_id);
+            }
+
+            $sliceFreight = 0.0;
+            if ($matchedInvItem !== null) {
+                $sliceFreight = max(0.0, min($sliceCost, (float) ($matchedInvItem->freight_per_unit ?? 0.0)));
+            } elseif (
+                $batchModel !== null
+                && $batchModel->supplier_invoice_id === null
+                && $batchModel->source_type === ProductBatch::SOURCE_OPENING
+                && Product::hasFreightBreakdownColumns()
+                && (float) ($product->supplier_freight_cost ?? 0) > 0.004
+                && abs($sliceCost - (float) $product->cost_price) <= 0.02
+            ) {
+                $sliceFreight = max(0.0, min($sliceCost, (float) $product->supplier_freight_cost));
+            }
+
+            $freightNumerator += $sliceQty * $sliceFreight;
+        }
+
+        return round($freightNumerator / $deductedTotal, 2);
     }
 
     /**
@@ -775,7 +907,7 @@ class StockService
             return (float) $product->cost_price;
         }
 
-        $allocations = \App\Models\SaleItemBatchAllocation::where('sale_id', $sale->id)
+        $allocations = SaleItemBatchAllocation::where('sale_id', $sale->id)
             ->where('product_id', $product->id)
             ->whereColumn('quantity', '>', 'restored_quantity')
             ->get();
@@ -809,11 +941,12 @@ class StockService
             'notes' => $notes,
         ]);
     }
+
     /**
      * Obtiene los IDs de todos los combos padres que contienen a los productos dados como ingredientes,
      * para su propagación y sincronización de stock virtual hacia plataformas e-commerce.
      *
-     * @param array<int> $ingredientProductIds
+     * @param  array<int>  $ingredientProductIds
      * @return array<int> IDs de los combos padres afectados
      */
     public function recalculateAndGetAffectedParentCombos(array $ingredientProductIds): array
@@ -830,5 +963,4 @@ class StockService
             ->values()
             ->toArray();
     }
-
 }

@@ -4,9 +4,12 @@ namespace Tests\Feature;
 
 use App\Models\BulkPriceHistory;
 use App\Models\BusinessSetting;
+use App\Models\Customer;
 use App\Models\Product;
+use App\Models\Sale;
 use App\Models\Supplier;
 use App\Models\User;
+use App\Services\Afip\AfipWsfeService;
 use App\Services\LicenseSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -411,7 +414,7 @@ class V220ProductionAuditRegressionTest extends TestCase
         $admin = User::factory()->create(['role' => 'admin']);
 
         // C-02: Cliente sin DNI eliminado buscable por teléfono en papelera
-        $customer = \App\Models\Customer::create([
+        $customer = Customer::create([
             'name' => 'Cliente Sin Documento',
             'document_type' => 99,
             'document_number' => null,
@@ -439,7 +442,7 @@ class V220ProductionAuditRegressionTest extends TestCase
         // M-03: Guardia directa en AfipWsfeService::authorizeInvoice cuando demo_mode_active = '1'
         BusinessSetting::updateOrCreate(['key' => 'demo_mode_active'], ['value' => '1']);
         $shift = $this->crearTurnoAbierto(5000.00, $admin);
-        $sale = \App\Models\Sale::create([
+        $sale = Sale::create([
             'user_id' => $admin->id,
             'cash_shift_id' => $shift->id,
             'subtotal' => 1000.00,
@@ -450,6 +453,6 @@ class V220ProductionAuditRegressionTest extends TestCase
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('Modo Datos de Ejemplo');
-        app(\App\Services\Afip\AfipWsfeService::class)->authorizeInvoice($sale);
+        app(AfipWsfeService::class)->authorizeInvoice($sale);
     }
 }

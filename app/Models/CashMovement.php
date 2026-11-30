@@ -2,12 +2,12 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\SoftDeletes;
 
 class CashMovement extends Model
 {
-    use SoftDeletes;
+    use SchemaSafeSoftDeletes;
 
     protected $fillable = [
         'cash_shift_id',
@@ -57,22 +57,22 @@ class CashMovement extends Model
 
     public function user()
     {
-        return $this->belongsTo(User::class);
+        return $this->belongsTo(User::class)->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function authorizer()
     {
-        return $this->belongsTo(User::class, 'authorized_by');
+        return $this->belongsTo(User::class, 'authorized_by')->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function deletedBy()
     {
-        return $this->belongsTo(User::class, 'deleted_by');
+        return $this->belongsTo(User::class, 'deleted_by')->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function supplier()
     {
-        return $this->belongsTo(Supplier::class);
+        return $this->belongsTo(Supplier::class)->withTrashed();
     }
 
     public function check()
@@ -82,6 +82,6 @@ class CashMovement extends Model
 
     public function expenseCategory()
     {
-        return $this->belongsTo(ExpenseCategory::class, 'expense_category_id');
+        return $this->belongsTo(ExpenseCategory::class, 'expense_category_id')->withTrashed();
     }
 }

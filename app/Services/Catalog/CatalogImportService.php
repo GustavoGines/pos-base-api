@@ -106,16 +106,26 @@ class CatalogImportService
             ? max(0.0, (float) $rawDefaultMargin)
             : null;
 
+        $rawFreightPercent = $options['freight_percent'] ?? null;
+        $freightPercent = ($rawFreightPercent !== null && $rawFreightPercent !== '' && is_numeric($rawFreightPercent))
+            ? max(0.0, (float) $rawFreightPercent)
+            : 0.0;
+        $hasFreightBreakdownCols = Product::hasFreightBreakdownColumns();
+        $touchedProductIds = [];
+
         (new FastExcel)->import($filePath, function ($row) use (
             &$createdCount,
             &$updatedCount,
             &$failedCount,
             &$errors,
+            &$touchedProductIds,
             $defaultRubro,
             $barcodeService,
             $hasExtendedCatalogCols,
+            $hasFreightBreakdownCols,
             $validDefaultSupplierId,
-            $defaultMarginPercent
+            $defaultMarginPercent,
+            $freightPercent
         ) {
             $rowLower = [];
             foreach ($row as $k => $v) {
@@ -378,8 +388,40 @@ class CatalogImportService
                         : null;
                 }
 
+                $previousTotalCost = $isNew ? 0.0 : round((float) ($product->cost_price ?? 0.0), 2);
+                $hadPriorBreakdown = ! $isNew
+                    && $hasFreightBreakdownCols
+                    && $product->supplier_freight_cost !== null
+                    && (float) $product->supplier_freight_cost > 0.004;
+
                 if ($costo !== null) {
-                    $product->cost_price = $parseNumber($costo) ?? 0.0;
+                    $rawExcelCost = round(max(0.0, $parseNumber($costo) ?? 0.0), 2);
+                    if ($rawExcelCost > 0 && $freightPercent > 0) {
+                        $parsedCost = round($rawExcelCost * (1 + ($freightPercent / 100.0)), 2);
+                        $product->cost_price = $parsedCost;
+                        if ($hasFreightBreakdownCols) {
+                            $freightUnit = max(0.0, round($parsedCost - $rawExcelCost, 2));
+                            if ($freightUnit > 0.004) {
+                                $product->base_cost_price = $rawExcelCost;
+                                $product->supplier_freight_cost = $freightUnit;
+                                $product->supplier_freight_mode = 'percent_of_cost';
+                                $product->supplier_freight_raw_value = round($freightPercent, 2);
+                            } else {
+                                $product->base_cost_price = null;
+                                $product->supplier_freight_cost = null;
+                                $product->supplier_freight_mode = null;
+                                $product->supplier_freight_raw_value = null;
+                            }
+                        }
+                    } else {
+                        $product->cost_price = $rawExcelCost;
+                        if ($hasFreightBreakdownCols && ! ($hadPriorBreakdown && abs($rawExcelCost - $previousTotalCost) <= 0.009)) {
+                            $product->base_cost_price = null;
+                            $product->supplier_freight_cost = null;
+                            $product->supplier_freight_mode = null;
+                            $product->supplier_freight_raw_value = null;
+                        }
+                    }
                 } elseif ($isNew) {
                     $product->cost_price = 0.0;
                 }
@@ -393,6 +435,15 @@ class CatalogImportService
                     $product->selling_price = $parsedPrecio;
                 } elseif ($isNew) {
                     $product->selling_price = 0.0;
+                }
+
+                if ((float) $product->selling_price > 0 && (float) $product->cost_price > (float) $product->selling_price) {
+                    if ($defaultMarginPercent !== null && $defaultMarginPercent > 0) {
+                        $product->selling_price = round(((float) $product->cost_price) * (1 + ($defaultMarginPercent / 100.0)), 2);
+                    } else {
+                        $product->selling_price = (float) $product->cost_price;
+                        $product->needs_catalog_review = true;
+                    }
                 }
 
                 if ($precioTarjeta !== null) {
@@ -443,6 +494,7 @@ class CatalogImportService
                 }
 
                 $product->save();
+                $touchedProductIds[] = (int) $product->id;
 
                 if ($parsedStockFromSheet !== null && ! $product->is_combo) {
                     $diff = round($parsedStockFromSheet - $oldStock, 4);
@@ -500,6 +552,32 @@ class CatalogImportService
 
             return null;
         });
+
+        if (! empty($touchedProductIds)) {
+            $parentComboIds = DB::table('product_combos')
+                ->whereIn('child_product_id', array_values(array_unique($touchedProductIds)))
+                ->pluck('parent_product_id')
+                ->map(fn ($id) => (int) $id)
+                ->unique()
+                ->values()
+                ->all();
+
+            if (! empty($parentComboIds)) {
+                $combos = Product::with('children')->whereIn('id', $parentComboIds)->get();
+                foreach ($combos as $combo) {
+                    if ($combo->is_combo) {
+                        $newComboCost = $combo->calculateComboCostPrice();
+                        $combo->cost_price = $newComboCost;
+                        if ((float) $combo->selling_price > 0 && $newComboCost > (float) $combo->selling_price) {
+                            $combo->selling_price = $newComboCost;
+                            $combo->needs_catalog_review = true;
+                        }
+                        $combo->stock = $combo->calculateComboAvailableStock();
+                        $combo->save();
+                    }
+                }
+            }
+        }
 
         return [
             'created_count' => $createdCount,

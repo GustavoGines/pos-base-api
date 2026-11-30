@@ -65,7 +65,9 @@ class AppServiceProvider extends ServiceProvider
                         $token = $request->query('token');
                     }
                     if ($token) {
-                        $this->user = User::withoutGlobalScope('visible')->where('session_token', $token)->first();
+                        $this->user = User::withoutGlobalScope('visible')
+                            ->where('session_token', $token)
+                            ->first();
                     }
 
                     return $this->user;

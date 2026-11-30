@@ -61,6 +61,7 @@ class SalesController extends Controller
 
         return implode(',', $cols);
     }
+
     /**
      * GET /api/sales
      * Devuelve las ventas del turno de caja activo (o las del día si se especifica un shift_id).

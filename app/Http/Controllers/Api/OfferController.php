@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Offer;
+use App\Models\Product;
+use App\Services\TrashService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -120,11 +122,12 @@ class OfferController extends Controller
                 ->pluck('product_id')
                 ->all();
             if (! empty($productIdsWithoutSpecial)) {
-                $invalidProd = \App\Models\Product::whereIn('id', $productIdsWithoutSpecial)
+                $invalidProd = Product::whereIn('id', $productIdsWithoutSpecial)
                     ->where('selling_price', '<=', $discAmt)
                     ->first();
                 if ($invalidProd) {
                     $msg = "El descuento fijo (\${$discAmt}) iguala o supera el precio de venta de '{$invalidProd->name}' (\${$invalidProd->selling_price}). Quitalo de la lista o reducí el monto.";
+
                     return response()->json([
                         'success' => false,
                         'message' => $msg,
@@ -245,11 +248,12 @@ class OfferController extends Controller
                 ->pluck('product_id')
                 ->all();
             if (! empty($productIdsWithoutSpecial)) {
-                $invalidProd = \App\Models\Product::whereIn('id', $productIdsWithoutSpecial)
+                $invalidProd = Product::whereIn('id', $productIdsWithoutSpecial)
                     ->where('selling_price', '<=', $discAmt)
                     ->first();
                 if ($invalidProd) {
                     $msg = "El descuento fijo (\${$discAmt}) iguala o supera el precio de venta de '{$invalidProd->name}' (\${$invalidProd->selling_price}). Quitalo de la lista o reducí el monto.";
+
                     return response()->json([
                         'success' => false,
                         'message' => $msg,
@@ -540,13 +544,14 @@ class OfferController extends Controller
     /**
      * Eliminar o desactivar una oferta.
      */
-    public function destroy(Offer $offer): JsonResponse
+    public function destroy(Request $request, Offer $offer): JsonResponse
     {
+        TrashService::stampDeletedBy($offer, $request);
         $offer->delete();
 
         return response()->json([
             'success' => true,
-            'message' => 'Oferta eliminada correctamente',
+            'message' => 'Oferta enviada a la papelera correctamente',
         ]);
     }
 }

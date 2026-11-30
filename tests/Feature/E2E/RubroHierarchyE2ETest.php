@@ -166,7 +166,7 @@ class RubroHierarchyE2ETest extends TestCase
             "DELETE retornó código inesperado: {$deleteRes->status()}"
         );
 
-        $this->assertDatabaseMissing('rubros', ['id' => $rubroId]);
+        $this->assertSoftDeleted('rubros', ['id' => $rubroId]);
     }
 
     /**
@@ -587,7 +587,7 @@ class RubroHierarchyE2ETest extends TestCase
         // Ahora Rubro A quedó sin categorías: su eliminación DEBE ser exitosa
         $deleteRubroARes = $this->deleteJson("/api/catalog/rubros/{$rubroAId}");
         $this->assertTrue(in_array($deleteRubroARes->status(), [200, 204], true));
-        $this->assertDatabaseMissing('rubros', ['id' => $rubroAId]);
+        $this->assertSoftDeleted('rubros', ['id' => $rubroAId]);
 
         // Mientras tanto, Rubro B ahora tiene la categoría y no puede eliminarse
         $this->deleteJson("/api/catalog/rubros/{$rubroBId}")->assertStatus(422);

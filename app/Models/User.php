@@ -3,17 +3,20 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Hash;
 
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
-    use HasFactory, Notifiable;
+    use HasFactory, Notifiable, SchemaSafeSoftDeletes;
 
     /**
      * The "booted" method of the model.
@@ -36,8 +39,10 @@ class User extends Authenticatable
         'password',
         'role',
         'pin',
+        'pin_lookup',
         'permissions',
         'session_token',
+        'deleted_by_id',
     ];
 
     /**
@@ -49,8 +54,46 @@ class User extends Authenticatable
         'password',
         'remember_token',
         'pin',
+        'pin_lookup',
         'session_token',  // Nunca exponer el token en respuestas de listado de users
     ];
+
+    public static function computePinLookup(string $plainPin): string
+    {
+        return hash_hmac('sha256', trim($plainPin), (string) config('app.key', 'caja4u-pos'));
+    }
+
+    /**
+     * Calcula el `pin_lookup` vigente y sincroniza silenciosamente a todo usuario
+     * (activo, de sistema o en Papelera) cuyo hash bcrypt coincida pero tenga `pin_lookup`
+     * nulo o firmado con un `APP_KEY` anterior.
+     */
+    public static function syncPinLookupForMatchingUsers(string $plainPin): string
+    {
+        $cleanPin = trim($plainPin);
+        $lookup = self::computePinLookup($cleanPin);
+
+        if (! SchemaSafeSoftDeletes::usersHasPinLookup()) {
+            return $lookup;
+        }
+
+        $candidates = self::withoutGlobalScope('visible')
+            ->withTrashed()
+            ->whereNotNull('pin')
+            ->where(function (Builder $query) use ($lookup) {
+                $query->whereNull('pin_lookup')
+                    ->orWhere('pin_lookup', '!=', $lookup);
+            })
+            ->get();
+
+        foreach ($candidates as $candidate) {
+            if (Hash::check($cleanPin, (string) $candidate->pin)) {
+                $candidate->forceFill(['pin_lookup' => $lookup])->saveQuietly();
+            }
+        }
+
+        return $lookup;
+    }
 
     /**
      * Get the attributes that should be cast.
@@ -79,6 +122,11 @@ class User extends Authenticatable
     public function mpTransactions(): HasMany
     {
         return $this->hasMany(MpTransaction::class);
+    }
+
+    public function deletedBy(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'deleted_by_id')->withoutGlobalScope('visible')->withTrashed();
     }
 
     /**

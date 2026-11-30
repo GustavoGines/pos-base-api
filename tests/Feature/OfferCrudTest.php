@@ -13,7 +13,9 @@ class OfferCrudTest extends TestCase
     use RefreshDatabase;
 
     protected $admin;
+
     protected $product1;
+
     protected $product2;
 
     protected function setUp(): void
@@ -101,7 +103,7 @@ class OfferCrudTest extends TestCase
         $deleteRes->assertStatus(200)
             ->assertJsonPath('success', true);
 
-        $this->assertDatabaseMissing('offers', [
+        $this->assertSoftDeleted('offers', [
             'id' => $offerId,
         ]);
     }

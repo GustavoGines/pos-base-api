@@ -30,7 +30,7 @@ class MotoCatalogSeeder extends Seeder
         );
 
         // Si la categoría ya existía pero sin rubro_id, se actualiza
-        if (!$category->rubro_id) {
+        if (! $category->rubro_id) {
             $category->update(['rubro_id' => $rubro->id]);
         }
 

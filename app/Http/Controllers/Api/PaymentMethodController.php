@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use App\Models\PaymentMethod;
+use App\Services\TrashService;
 use Illuminate\Http\Request;
 
 class PaymentMethodController extends Controller
@@ -24,7 +26,7 @@ class PaymentMethodController extends Controller
     {
         $validated = $request->validate([
             'name' => 'required|string|max:100',
-            'code' => 'required|string|max:50|unique:payment_methods,code',
+            'code' => ['required', 'string', 'max:50', SchemaSafeSoftDeletes::uniqueNotDeleted('payment_methods', 'code')],
             'surcharge_type' => 'required|in:none,percent,fixed',
             'surcharge_value' => 'required|numeric|min:0',
             'is_cash' => 'required|boolean',
@@ -59,17 +61,18 @@ class PaymentMethodController extends Controller
      * DELETE /api/payment-methods/{id}
      * Soft-disable: no borra para preservar historial de sale_payments.
      */
-    public function destroy(PaymentMethod $paymentMethod)
+    public function destroy(Request $request, PaymentMethod $paymentMethod)
     {
-        // Nunca borrar métodos con pagos históricos vinculados
-        if ($paymentMethod->salePayments()->exists()) {
-            $paymentMethod->update(['is_active' => false]);
-
-            return response()->json(['message' => 'Método desactivado (tiene pagos históricos asociados).']);
+        if (in_array((string) $paymentMethod->code, PaymentMethod::SYSTEM_PROTECTED_CODES, true)) {
+            return response()->json([
+                'message' => 'No se puede eliminar un método de pago nativo del sistema. Puede desactivarlo desde Configuración si no desea mostrarlo en caja.',
+            ], 422);
         }
 
+        $paymentMethod->update(['is_active' => false]);
+        TrashService::stampDeletedBy($paymentMethod, $request);
         $paymentMethod->delete();
 
-        return response()->json(['message' => 'Método de pago eliminado.']);
+        return response()->json(['message' => 'Método de pago enviado a la papelera.']);
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Jobs\ProcessInboundEcommerceWebhookJob;
+use App\Models\BusinessSetting;
 use App\Models\CashRegister;
 use App\Models\CashShift;
 use App\Models\Category;
@@ -14,12 +15,17 @@ use App\Models\EcommerceWebhook;
 use App\Models\PaymentMethod;
 use App\Models\Product;
 use App\Models\ProductBatch;
+use App\Models\ProductRecipeItem;
 use App\Models\Sale;
 use App\Models\SaleItemBatchAllocation;
 use App\Models\StockMovement;
 use App\Models\Supplier;
+use App\Models\SupplierInvoice;
 use App\Models\User;
+use App\Services\BatchStockService;
+use App\Services\Ecommerce\EcommerceManager;
 use App\Services\StockService;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
@@ -66,11 +72,11 @@ class BatchExpirationAndProductionTest extends TestCase
             'is_active' => true,
         ]);
 
-        \App\Models\BusinessSetting::updateOrCreate(
+        BusinessSetting::updateOrCreate(
             ['key' => 'license_business_type'],
             ['value' => 'retail']
         );
-        \App\Models\BusinessSetting::updateOrCreate(
+        BusinessSetting::updateOrCreate(
             ['key' => 'license_features_dict'],
             ['value' => json_encode(['batch_expiration' => true, 'production' => true, 'suppliers' => true])]
         );
@@ -422,7 +428,7 @@ class BatchExpirationAndProductionTest extends TestCase
 
     public function test_supplier_invoice_blocks_void_when_batch_consumed_and_restores_intact_from_trash(): void
     {
-        \App\Models\BusinessSetting::updateOrCreate(
+        BusinessSetting::updateOrCreate(
             ['key' => 'license_features_dict'],
             ['value' => json_encode(['suppliers' => true, 'batch_expiration' => true, 'production' => true])]
         );
@@ -810,7 +816,7 @@ class BatchExpirationAndProductionTest extends TestCase
         ]);
 
         (new ProcessInboundEcommerceWebhookJob($webhook->id))
-            ->handle(app(\App\Services\Ecommerce\EcommerceManager::class), app(StockService::class));
+            ->handle(app(EcommerceManager::class), app(StockService::class));
 
         $this->assertEquals(2.0, (float) ProductBatch::findOrFail($batchId)->remaining_quantity);
         $this->assertEquals(2.0, (float) $product->fresh()->stock);
@@ -823,11 +829,11 @@ class BatchExpirationAndProductionTest extends TestCase
         $m1 = require base_path('database/migrations/2026_11_16_000001_create_product_batches_and_lot_tracking_tables.php');
         $m2->down();
         $m1->down();
-        \App\Services\BatchStockService::flushSchemaCache();
+        BatchStockService::flushSchemaCache();
 
         try {
-            $this->assertFalse(\App\Services\BatchStockService::hasLotTrackingSchema());
-            $this->assertFalse(\App\Services\BatchStockService::hasProductionRecipeSchema());
+            $this->assertFalse(BatchStockService::hasLotTrackingSchema());
+            $this->assertFalse(BatchStockService::hasProductionRecipeSchema());
 
             // 1. Crear producto enviando flags nuevos desde el frontend -> debe guardarse sin error SQL
             $createRes = $this->withHeaders($this->authHeaders())->postJson('/api/catalog/products', [
@@ -904,7 +910,7 @@ class BatchExpirationAndProductionTest extends TestCase
         } finally {
             $m1->up();
             $m2->up();
-            \App\Services\BatchStockService::flushSchemaCache();
+            BatchStockService::flushSchemaCache();
         }
     }
 
@@ -950,19 +956,19 @@ class BatchExpirationAndProductionTest extends TestCase
             'recipe_yield_quantity' => 1.0,
         ]);
 
-        \App\Models\ProductRecipeItem::create([
+        ProductRecipeItem::create([
             'parent_product_id' => $cream->id,
             'ingredient_product_id' => $sugar->id,
             'quantity' => 0.500,
             'waste_pct' => 0,
         ]);
-        \App\Models\ProductRecipeItem::create([
+        ProductRecipeItem::create([
             'parent_product_id' => $tart->id,
             'ingredient_product_id' => $cream->id,
             'quantity' => 0.500,
             'waste_pct' => 0,
         ]);
-        \App\Models\ProductRecipeItem::create([
+        ProductRecipeItem::create([
             'parent_product_id' => $tart->id,
             'ingredient_product_id' => $sugar->id,
             'quantity' => 0.250,
@@ -1193,7 +1199,7 @@ class BatchExpirationAndProductionTest extends TestCase
                 'batch_id' => $batchId,
             ])
             ->assertOk();
-        $snoozedUntil = \Carbon\Carbon::parse((string) $snoozeRes->json('snoozed_until'));
+        $snoozedUntil = Carbon::parse((string) $snoozeRes->json('snoozed_until'));
         $this->assertGreaterThan(40, now()->diffInDays($snoozedUntil, false));
 
         // 3. PATCH /api/batches/{batch} devuelve product.category cargado
@@ -1269,7 +1275,7 @@ class BatchExpirationAndProductionTest extends TestCase
 
     public function test_non_batch_product_auto_enables_batches_from_supplier_invoice_and_stock_adjustment_preserving_existing_stock(): void
     {
-        \App\Models\BusinessSetting::updateOrCreate(
+        BusinessSetting::updateOrCreate(
             ['key' => 'license_features_dict'],
             ['value' => json_encode(['suppliers' => true, 'batch_expiration' => true, 'production' => true])]
         );
@@ -1330,7 +1336,7 @@ class BatchExpirationAndProductionTest extends TestCase
         $this->assertEquals(1100.0, (float) $purchasedBatch->unit_cost);
         $this->assertEquals($sugarNewExp, $purchasedBatch->expiration_date?->format('Y-m-d'));
 
-        $invItem = \App\Models\SupplierInvoice::with('items')->findOrFail($invId)->items->firstOrFail();
+        $invItem = SupplierInvoice::with('items')->findOrFail($invId)->items->firstOrFail();
         $this->assertEquals($purchasedBatch->id, (int) $invItem->batch_id);
 
         // 2. Harina 0000 SIN lotes previos con 5 u. -> Ajuste de Stock Ingreso (+) con vencimiento +60d
@@ -1435,7 +1441,7 @@ class BatchExpirationAndProductionTest extends TestCase
 
     public function test_supplier_invoice_multiple_lots_same_product_and_clean_rollback(): void
     {
-        \App\Models\BusinessSetting::updateOrCreate(
+        BusinessSetting::updateOrCreate(
             ['key' => 'license_features_dict'],
             ['value' => json_encode(['suppliers' => true, 'batch_expiration' => true, 'production' => true])]
         );
@@ -1502,7 +1508,7 @@ class BatchExpirationAndProductionTest extends TestCase
         $this->assertNotEquals($batches[0]->batch_code, $batches[1]->batch_code);
 
         // Todos los renglones guardan el cost_price previo a la factura ($1000)
-        $invItems = \App\Models\SupplierInvoice::with('items')->findOrFail($invId)->items;
+        $invItems = SupplierInvoice::with('items')->findOrFail($invId)->items;
         $this->assertCount(2, $invItems);
         foreach ($invItems as $itemRow) {
             $this->assertEquals(1000.0, (float) $itemRow->previous_cost);
@@ -1545,11 +1551,11 @@ class BatchExpirationAndProductionTest extends TestCase
         ]);
 
         // 1. Ferretería sin addons (batch_expiration = false, production = false)
-        \App\Models\BusinessSetting::updateOrCreate(
+        BusinessSetting::updateOrCreate(
             ['key' => 'license_business_type'],
             ['value' => 'hardware_store']
         );
-        \App\Models\BusinessSetting::updateOrCreate(
+        BusinessSetting::updateOrCreate(
             ['key' => 'license_features_dict'],
             ['value' => json_encode(['batch_expiration' => false, 'production' => false, 'logistics' => true])]
         );
@@ -1582,11 +1588,11 @@ class BatchExpirationAndProductionTest extends TestCase
         $this->assertSame([], $alertsHw['deficit_alerts']);
 
         // 2. Retail estándar sin addon production (batch_expiration = true, production = false)
-        \App\Models\BusinessSetting::updateOrCreate(
+        BusinessSetting::updateOrCreate(
             ['key' => 'license_business_type'],
             ['value' => 'retail']
         );
-        \App\Models\BusinessSetting::updateOrCreate(
+        BusinessSetting::updateOrCreate(
             ['key' => 'license_features_dict'],
             ['value' => json_encode(['batch_expiration' => true, 'production' => false])]
         );
@@ -1607,11 +1613,11 @@ class BatchExpirationAndProductionTest extends TestCase
         $this->assertNotEmpty($alertsRet['expiration_alerts']);
 
         // 3. Ferretería con addon production: true (sin batch_expiration explícito) -> habilita ambos por implicación
-        \App\Models\BusinessSetting::updateOrCreate(
+        BusinessSetting::updateOrCreate(
             ['key' => 'license_business_type'],
             ['value' => 'hardware_store']
         );
-        \App\Models\BusinessSetting::updateOrCreate(
+        BusinessSetting::updateOrCreate(
             ['key' => 'license_features_dict'],
             ['value' => json_encode(['production' => true])]
         );

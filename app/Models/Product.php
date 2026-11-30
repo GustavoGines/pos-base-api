@@ -2,28 +2,31 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\SchemaSafeSoftDeletes;
+use App\Services\BatchStockService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\Schema;
 
 class Product extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, SchemaSafeSoftDeletes;
 
     protected $fillable = [
-        'name', 'barcode', 'internal_code', 'supplier_sku', 'cost_price', 'selling_price', 'iva_rate',
+        'name', 'barcode', 'internal_code', 'supplier_sku', 'cost_price',
+        'base_cost_price', 'supplier_freight_cost', 'supplier_freight_mode', 'supplier_freight_raw_value',
+        'selling_price', 'iva_rate',
         'price_wholesale', 'price_card',  // [hardware_store] Listas de Precio
         'stock', 'min_stock', 'active', 'needs_catalog_review', 'is_combo', 'is_service', 'is_sold_by_weight', 'sales_count', 'vencimiento_dias',
         'expiration_date', 'expiry_alert_days', 'expiry_alert_snoozed_until', 'expiry_alert_last_stage',
         'track_batches', 'lot_deduction_policy', 'allow_sell_expired',
         'has_production_recipe', 'recipe_yield_quantity',
         'unit_type', 'purchase_package_name', 'conversion_factor', 'calc_config',
-        'category_id', 'brand_id', 'supplier_id', 'storage_location', 'technical_spec', 'image_path',
+        'category_id', 'brand_id', 'supplier_id', 'storage_location', 'technical_spec', 'image_path', 'deleted_by_id',
     ];
 
     protected $appends = ['image_url'];
@@ -40,6 +43,9 @@ class Product extends Model
         'recipe_yield_quantity' => 'decimal:3',
         'conversion_factor' => 'decimal:3',
         'cost_price' => 'decimal:2',
+        'base_cost_price' => 'decimal:2',
+        'supplier_freight_cost' => 'decimal:2',
+        'supplier_freight_raw_value' => 'decimal:2',
         'selling_price' => 'decimal:2',
         'iva_rate' => 'decimal:2',
         'price_wholesale' => 'decimal:2',  // [hardware_store]
@@ -68,17 +74,25 @@ class Product extends Model
         }
     }
 
+    public static function hasFreightBreakdownColumns(?string $connection = null): bool
+    {
+        return SchemaSafeSoftDeletes::hasColumn('products', 'base_cost_price', $connection)
+            && SchemaSafeSoftDeletes::hasColumn('products', 'supplier_freight_cost', $connection)
+            && SchemaSafeSoftDeletes::hasColumn('products', 'supplier_freight_mode', $connection)
+            && SchemaSafeSoftDeletes::hasColumn('products', 'supplier_freight_raw_value', $connection);
+    }
+
     protected static function booted(): void
     {
         static::saving(function (Product $product) {
-            if (! \App\Services\BatchStockService::hasLotTrackingSchema()) {
+            if (! BatchStockService::hasLotTrackingSchema()) {
                 unset(
                     $product->attributes['track_batches'],
                     $product->attributes['lot_deduction_policy'],
                     $product->attributes['allow_sell_expired']
                 );
             }
-            if (! \App\Services\BatchStockService::hasProductionRecipeSchema()) {
+            if (! BatchStockService::hasProductionRecipeSchema()) {
                 unset(
                     $product->attributes['has_production_recipe'],
                     $product->attributes['recipe_yield_quantity']
@@ -96,6 +110,14 @@ class Product extends Model
                     && ! in_array($product->attributes['unit_type'], ['un', 'kg', 'lt', 'g'], true)) {
                     $product->attributes['unit_type'] = ! empty($product->attributes['is_sold_by_weight']) ? 'kg' : 'un';
                 }
+            }
+            if (! self::hasFreightBreakdownColumns($product->getConnectionName())) {
+                unset(
+                    $product->attributes['base_cost_price'],
+                    $product->attributes['supplier_freight_cost'],
+                    $product->attributes['supplier_freight_mode'],
+                    $product->attributes['supplier_freight_raw_value']
+                );
             }
         });
     }
@@ -123,17 +145,22 @@ class Product extends Model
 
     public function category(): BelongsTo
     {
-        return $this->belongsTo(Category::class);
+        return $this->belongsTo(Category::class)->withTrashed();
     }
 
     public function brand(): BelongsTo
     {
-        return $this->belongsTo(Brand::class);
+        return $this->belongsTo(Brand::class)->withTrashed();
     }
 
     public function supplier(): BelongsTo
     {
         return $this->belongsTo(Supplier::class)->withTrashed();
+    }
+
+    public function deletedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'deleted_by_id')->withoutGlobalScope('visible')->withTrashed();
     }
 
     public function stockMovements(): HasMany

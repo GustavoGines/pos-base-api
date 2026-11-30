@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Jobs\SyncProductStockToPlatformsJob;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -18,11 +19,11 @@ class EcommerceIntegration extends Model
     protected static function booted(): void
     {
         static::saved(function (): void {
-            \App\Jobs\SyncProductStockToPlatformsJob::clearActiveIntegrationsCache();
+            SyncProductStockToPlatformsJob::clearActiveIntegrationsCache();
         });
 
         static::deleted(function (): void {
-            \App\Jobs\SyncProductStockToPlatformsJob::clearActiveIntegrationsCache();
+            SyncProductStockToPlatformsJob::clearActiveIntegrationsCache();
         });
     }
 

@@ -2,9 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Models\BusinessSetting;
 use App\Models\Product;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
@@ -221,7 +223,7 @@ class SystemBackupTest extends TestCase
 
             $this->assertSame(2, Product::count());
 
-            $uploadedZip = new \Illuminate\Http\UploadedFile(
+            $uploadedZip = new UploadedFile(
                 $zipPath,
                 'backup.zip',
                 'application/zip',
@@ -274,7 +276,7 @@ class SystemBackupTest extends TestCase
         $zip->addFromString('not_a_backup.txt', 'Invalid content');
         $zip->close();
 
-        $uploadedZip = new \Illuminate\Http\UploadedFile(
+        $uploadedZip = new UploadedFile(
             $tempPath,
             'invalid.zip',
             'application/zip',
@@ -291,15 +293,15 @@ class SystemBackupTest extends TestCase
 
     public function test_restore_preserves_local_license(): void
     {
-        \App\Models\BusinessSetting::updateOrCreate(['key' => 'license_key'], ['value' => 'BACKUP_OLD_KEY']);
+        BusinessSetting::updateOrCreate(['key' => 'license_key'], ['value' => 'BACKUP_OLD_KEY']);
         $backupResponse = $this->actingAsAdmin()->get('/api/system/backup?include_db=1');
         $zipPath = $this->extractZipPath($backupResponse);
 
         // Simular que la máquina actual tiene una licencia local activa distinta
-        \App\Models\BusinessSetting::updateOrCreate(['key' => 'license_key'], ['value' => 'LOCAL_ACTIVE_KEY']);
-        \App\Models\BusinessSetting::updateOrCreate(['key' => 'license_status'], ['value' => 'active']);
+        BusinessSetting::updateOrCreate(['key' => 'license_key'], ['value' => 'LOCAL_ACTIVE_KEY']);
+        BusinessSetting::updateOrCreate(['key' => 'license_status'], ['value' => 'active']);
 
-        $uploadedZip = new \Illuminate\Http\UploadedFile(
+        $uploadedZip = new UploadedFile(
             $zipPath,
             'backup.zip',
             'application/zip',
@@ -313,7 +315,7 @@ class SystemBackupTest extends TestCase
 
         $this->assertSame(
             'LOCAL_ACTIVE_KEY',
-            \App\Models\BusinessSetting::where('key', 'license_key')->value('value')
+            BusinessSetting::where('key', 'license_key')->value('value')
         );
     }
 }

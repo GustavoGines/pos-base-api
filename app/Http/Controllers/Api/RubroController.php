@@ -6,6 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreRubroRequest;
 use App\Http\Requests\UpdateRubroRequest;
 use App\Models\Rubro;
+use App\Services\ReportCacheService;
+use App\Services\TrashService;
+use Illuminate\Http\Request;
 
 class RubroController extends Controller
 {
@@ -43,7 +46,7 @@ class RubroController extends Controller
         return response()->json($rubro);
     }
 
-    public function destroy(Rubro $rubro)
+    public function destroy(Request $request, Rubro $rubro)
     {
         if ($rubro->is_system) {
             return response()->json([
@@ -59,7 +62,9 @@ class RubroController extends Controller
             ], 422);
         }
 
+        TrashService::stampDeletedBy($rubro, $request);
         $rubro->delete();
+        ReportCacheService::flush();
 
         return response()->json([
             'message' => "Rubro '{$rubro->name}' eliminado correctamente.",

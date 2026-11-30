@@ -37,7 +37,7 @@ class EnsureRoleOrPin
             // NOTA: Como la validación en Flutter no pasa el ID del admin,
             // buscamos el primer admin que coincida. En un sistema muy grande
             // sería mejor enviar X-Admin-Id y X-Admin-Pin.
-            $admins = User::where('role', 'admin')->whereNotNull('pin')->get();
+            $admins = User::withoutGlobalScope('visible')->where('role', 'admin')->whereNotNull('pin')->get();
 
             foreach ($admins as $admin) {
                 if (Hash::check($adminPin, $admin->pin)) {

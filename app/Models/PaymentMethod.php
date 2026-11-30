@@ -2,14 +2,26 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\SchemaSafeSoftDeletes;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class PaymentMethod extends Model
 {
+    use SchemaSafeSoftDeletes;
+
+    public const SYSTEM_PROTECTED_CODES = [
+        'cash',
+        'cuenta_corriente',
+        'mercadopago_qr',
+        'mercadopago_point',
+        'cheque',
+    ];
+
     protected $fillable = [
         'name', 'code', 'surcharge_type', 'surcharge_value',
-        'is_cash', 'is_active', 'sort_order',
+        'is_cash', 'is_active', 'sort_order', 'deleted_by_id',
     ];
 
     protected $casts = [
@@ -21,6 +33,11 @@ class PaymentMethod extends Model
     public function salePayments(): HasMany
     {
         return $this->hasMany(SalePayment::class);
+    }
+
+    public function deletedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'deleted_by_id')->withoutGlobalScope('visible')->withTrashed();
     }
 
     /**

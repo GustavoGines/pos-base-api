@@ -112,10 +112,14 @@ class ReportExportService
     /**
      * Export Monthly Balance to Excel.
      */
-    public function exportMonthlyBalanceExcel(string $startMonth, string $endMonth, string $fiscalFilter = 'all'): BinaryFileResponse
-    {
+    public function exportMonthlyBalanceExcel(
+        string $startMonth,
+        string $endMonth,
+        string $fiscalFilter = 'all',
+        ?bool $includeExpenses = null
+    ): BinaryFileResponse {
         return Excel::download(
-            new MonthlyBalanceExport($startMonth, $endMonth, null, $fiscalFilter),
+            new MonthlyBalanceExport($startMonth, $endMonth, null, $fiscalFilter, $includeExpenses),
             'balance_mensual_'.$startMonth.'_al_'.$endMonth.'.xlsx'
         );
     }
@@ -171,6 +175,7 @@ class ReportExportService
             ->selectRaw("
             CASE 
                 WHEN cash_movements.type = 'supplier_payment' THEN 'Pago a Proveedor'
+                WHEN cash_movements.category = 'freight_capitalized' THEN 'Flete / Transporte (Mercadería)'
                 WHEN cash_movements.type = 'withdrawal' THEN
                     CASE
                         WHEN cash_movements.category IS NULL OR TRIM(cash_movements.category) = '' OR cash_movements.category = 'Retiro'
@@ -185,6 +190,7 @@ class ReportExportService
             ->groupBy(DB::raw("
             CASE 
                 WHEN cash_movements.type = 'supplier_payment' THEN 'Pago a Proveedor'
+                WHEN cash_movements.category = 'freight_capitalized' THEN 'Flete / Transporte (Mercadería)'
                 WHEN cash_movements.type = 'withdrawal' THEN
                     CASE
                         WHEN cash_movements.category IS NULL OR TRIM(cash_movements.category) = '' OR cash_movements.category = 'Retiro'
